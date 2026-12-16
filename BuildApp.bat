@@ -10,12 +10,12 @@ REM Precheck the Resource
 "%SDK_DIR%\tools\ResEditor\CmdShell.exe" save "%PROJ_DIR%\Textvp_v2.vcproj"
 
 REM Compile gccmain.c
-"%GCC_BIN%" -c -fpic -g -mcpu=arm7tdmi-s -fvisibility=hidden -mthumb -mlittle-endian -O2 -D__MRE_COMPILER_GCC__ -fno-exceptions -fno-non-call-exceptions -o "%PROJ_DIR%\arm\gccmain.o" -c "%SDK_DIR%\lib\MRE30\src\gccmain.c" -D _MINIGUI_LIB_ -D _USE_MINIGUIENTRY -D _NOUNIX_ -D _FOR_WNC -D __MRE_SDK__ -D __MRE_VENUS_NORMAL__ -D __MMI_MAINLCD_240X320__ -I "%SDK_DIR%\include" -I "%SDK_DIR%\include\service" -I "%PROJ_DIR%\ResID" -I "%PROJ_DIR%"
+"%GCC_BIN%" -c -fpic -mcpu=arm7tdmi-s -fvisibility=hidden -mthumb -mlittle-endian -Os -D__MRE_COMPILER_GCC__ -fno-exceptions -fno-non-call-exceptions -o "%PROJ_DIR%\arm\gccmain.o" -c "%SDK_DIR%\lib\MRE30\src\gccmain.c" -D _MINIGUI_LIB_ -D _USE_MINIGUIENTRY -D _NOUNIX_ -D _FOR_WNC -D __MRE_SDK__ -D __MRE_VENUS_NORMAL__ -D __MMI_MAINLCD_240X320__ -I "%SDK_DIR%\include" -I "%SDK_DIR%\include\service" -I "%PROJ_DIR%\ResID" -I "%PROJ_DIR%"
 
 REM Compile Textvp_v2.c
-"%GCC_BIN%" -c -fpic -g -mcpu=arm7tdmi-s -fvisibility=hidden -mthumb -mlittle-endian -O2 -D__MRE_COMPILER_GCC__ -fno-exceptions -fno-non-call-exceptions -o "%PROJ_DIR%\arm\Textvp_v2.o" -c "%PROJ_DIR%\Textvp_v2.c" -D _MINIGUI_LIB_ -D _USE_MINIGUIENTRY -D _NOUNIX_ -D _FOR_WNC -D __MRE_SDK__ -D __MRE_VENUS_NORMAL__ -D __MMI_MAINLCD_240X320__ -I "%SDK_DIR%\include" -I "%SDK_DIR%\include\service" -I "%PROJ_DIR%\ResID" -I "%PROJ_DIR%"
+"%GCC_BIN%" -c -fpic -mcpu=arm7tdmi-s -fvisibility=hidden -mthumb -mlittle-endian -Os -D__MRE_COMPILER_GCC__ -fno-exceptions -fno-non-call-exceptions -o "%PROJ_DIR%\arm\Textvp_v2.o" -c "%PROJ_DIR%\Textvp_v2.c" -D _MINIGUI_LIB_ -D _USE_MINIGUIENTRY -D _NOUNIX_ -D _FOR_WNC -D __MRE_SDK__ -D __MRE_VENUS_NORMAL__ -D __MMI_MAINLCD_240X320__ -I "%SDK_DIR%\include" -I "%SDK_DIR%\include\service" -I "%PROJ_DIR%\ResID" -I "%PROJ_DIR%"
 
-REM Link app
+REM Link app (keep MRE PIC symbols intact)
 "%GCC_BIN%" -o "%PROJ_DIR%\Textvp_v2.axf" "%PROJ_DIR%\arm\gccmain.o" "%PROJ_DIR%\arm\Textvp_v2.o" -nostartfiles --specs=nosys.specs -fpic -pie -T "%SDK_DIR%\lib\MRE30\armgcc\scat.ld" "%SDK_DIR%\lib\MRE30\armgcc\percommon.a" "%SDK_DIR%\lib\MRE30\armgcc\perfile.a" "%SDK_DIR%\lib\MRE30\armgcc\persysfile.a" "%SDK_DIR%\lib\MRE30\armgcc\persysstorage.a"
 
 REM Pack resource to app
