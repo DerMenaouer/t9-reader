@@ -20,6 +20,9 @@ int pageHistoryCount = 0;
 /* Font state: 0 = Normal (VM_SMALL_FONT), 1 = Large (VM_LARGE_FONT) */
 int g_font_mode = 0;
 
+/* Theme state: 1 = Dark Mode (default), 0 = Light Mode */
+int g_dark_mode = 1;
+
 VMWCHAR oneDisplay[MAX_DISPLAY_LINES][MAX_LINE_CHARS];
 int currentLineCount = 0;
 
@@ -31,7 +34,18 @@ int My_screen_width = 0;
 int My_screen_height = 0;
 
 /*****************************************************************************
- * Helper: Return active font line height in pixels
+- Helper: Active background & foreground colors based on g_dark_mode
+ *****************************************************************************/
+static VMUINT16 get_bg_color(void) {
+    return g_dark_mode ? VM_COLOR_BLACK : VM_COLOR_WHITE;
+}
+
+static VMUINT16 get_fg_color(void) {
+    return g_dark_mode ? VM_COLOR_WHITE : VM_COLOR_BLACK;
+}
+
+/*****************************************************************************
+- Helper: Return active font line height in pixels
  *****************************************************************************/
 VMINT get_line_height(void) {
     VMINT h = vm_graphic_get_character_height();
@@ -42,7 +56,7 @@ VMINT get_line_height(void) {
 }
 
 /*****************************************************************************
- * Helper: Return how many lines safely fit within top/bottom bezel margins
+- Helper: Return how many lines safely fit within top/bottom bezel margins
  *****************************************************************************/
 VMINT get_lines_per_page(void) {
     VMINT avail_h = My_screen_height - MARGIN_TOP - MARGIN_BOTTOM;
@@ -54,7 +68,7 @@ VMINT get_lines_per_page(void) {
 }
 
 /*****************************************************************************
- * Helper: UTF-8 sequence byte length so multi-byte characters never split
+- Helper: UTF-8 sequence byte length so multi-byte characters never split
  *****************************************************************************/
 static int utf8_char_bytes(unsigned char c) {
     if ((c & 0x80) == 0x00) return 1;
@@ -65,7 +79,7 @@ static int utf8_char_bytes(unsigned char c) {
 }
 
 /*****************************************************************************
- * vm_main
+- vm_main
  *****************************************************************************/
 void vm_main(void) {
     layer_hdl[0] = -1;
@@ -74,12 +88,13 @@ void vm_main(void) {
     vm_reg_sysevt_callback(handle_sysevt);
     vm_reg_keyboard_callback(handle_keyevt);
     g_font_mode = 0;
+    g_dark_mode = 1;
     vm_font_set_font_size(VM_SMALL_FONT);
     checkFileExist();
 }
 
 /*****************************************************************************
- * handle_sysevt
+- handle_sysevt
  *****************************************************************************/
 void handle_sysevt(VMINT message, VMINT param) {
     switch (message) {
@@ -121,7 +136,7 @@ void handle_sysevt(VMINT message, VMINT param) {
 }
 
 /*****************************************************************************
- * handle_keyevt
+- handle_keyevt
  *****************************************************************************/
 void handle_keyevt(VMINT event, VMINT keycode) {
     VMWCHAR *FILE_PATH = NULL;
@@ -131,6 +146,8 @@ void handle_keyevt(VMINT event, VMINT keycode) {
     VMWCHAR cpercentPositionX[101];
     VMCHAR cFontInfo[101] = {0};
     VMWCHAR cFontInfoX[101];
+    VMCHAR cThemeInfo[101] = {0};
+    VMWCHAR cThemeInfoX[101];
     int percentData = 0;
 
     if (event != VM_KEY_EVENT_UP) {
@@ -147,8 +164,8 @@ void handle_keyevt(VMINT event, VMINT keycode) {
         return;
     }
 
-    /* Open file selector */
-    if (keycode == VM_KEY_LEFT_SOFTKEY) {
+    /* Open file selector (Left Softkey OR Num 3) */
+    if (keycode == VM_KEY_LEFT_SOFTKEY || keycode == VM_KEY_NUM3) {
         vm_selector_run(0, FILE_PATH, file);
         return;
     }
@@ -163,6 +180,13 @@ void handle_keyevt(VMINT event, VMINT keycode) {
         simbl_kiek_pirm_lape = 0;
         dynamicPosition = pageStartPos;
         mre_read_file_display(file_pathw);
+        return;
+    }
+
+    /* '#' (POUND): Toggle Dark Mode (default) / Light Mode */
+    if (keycode == VM_KEY_POUND) {
+        g_dark_mode = g_dark_mode ? 0 : 1;
+        fromArrToDisplay();
         return;
     }
 
@@ -195,7 +219,7 @@ void handle_keyevt(VMINT event, VMINT keycode) {
         return;
     }
 
-    /* NUM 1: Show Page / Percentage / Font Info */
+    /* NUM 1: Show Page / Percentage / Font / Theme Info */
     if (keycode == VM_KEY_NUM1) {
         if (lapu_kiekis < 1) { lapu_kiekis = 1; }
         if (pageCounter > lapu_kiekis) { lapu_kiekis = pageCounter; }
@@ -218,6 +242,10 @@ void handle_keyevt(VMINT event, VMINT keycode) {
         sprintf(cFontInfo, "Font (*): %s", g_font_mode == 1 ? "Large" : "Normal");
         vm_ascii_to_ucs2(cFontInfoX, (strlen(cFontInfo) + 1) * 2, cFontInfo);
         vertical_scrolling_ucs2_text(cFontInfoX);
+
+        sprintf(cThemeInfo, "Theme (#): %s", g_dark_mode ? "Dark" : "Light");
+        vm_ascii_to_ucs2(cThemeInfoX, (strlen(cThemeInfo) + 1) * 2, cThemeInfo);
+        vertical_scrolling_ucs2_text(cThemeInfoX);
 
         filledDsplByLines = 0;
         return;
@@ -248,8 +276,8 @@ void handle_keyevt(VMINT event, VMINT keycode) {
         return;
     }
 
-    /* NUM 8: Jump Forward ~5 Pages */
-    if (keycode == VM_KEY_NUM8) {
+    /* NUM 5: Jump Forward ~5 Pages (moved from NUM 8) */
+    if (keycode == VM_KEY_NUM5) {
         int step = (simbl_kiek_pirm_lape > 0) ? simbl_kiek_pirm_lape : 380;
         int target = pageStartPos + (step * 5);
         if (endFlPosition > step) {
@@ -261,6 +289,31 @@ void handle_keyevt(VMINT event, VMINT keycode) {
                 if (lapu_kiekis > 0) pageCounter = lapu_kiekis;
             } else {
                 pageCounter += 5;
+            }
+            pageStartPos = target;
+            dynamicPosition = target;
+            mre_read_file_display(file_pathw);
+        }
+        return;
+    }
+
+    /* NUM 4: Jump Backward ~10% (mirrors NUM 6) */
+    if (keycode == VM_KEY_NUM4) {
+        int jump_bytes = endFlPosition / 10;
+        int step = (simbl_kiek_pirm_lape > 0) ? simbl_kiek_pirm_lape : 380;
+        if (jump_bytes > 0 && pageStartPos > 0) {
+            int target = pageStartPos - jump_bytes;
+            if (pageHistoryCount < MAX_PAGE_HISTORY) {
+                pageHistory[pageHistoryCount++] = pageStartPos;
+            }
+            if (target <= 0) {
+                target = 0;
+                pageCounter = 1;
+            } else {
+                int jump_pages = (lapu_kiekis > 0) ? (lapu_kiekis / 10) : 1;
+                if (jump_pages < 1) jump_pages = 1;
+                pageCounter -= jump_pages;
+                if (pageCounter < 1) pageCounter = 1;
             }
             pageStartPos = target;
             dynamicPosition = target;
@@ -295,7 +348,7 @@ void handle_keyevt(VMINT event, VMINT keycode) {
 }
 
 /*****************************************************************************
- * file: Callback when user selects a new text file
+- file: Callback when user selects a new text file
  *****************************************************************************/
 VMINT file(VMWCHAR *FILE_PATH, VMINT wlen) {
     trigeris = 1;
@@ -322,7 +375,7 @@ VMINT file(VMWCHAR *FILE_PATH, VMINT wlen) {
 }
 
 /*****************************************************************************
- * mre_read_file_display: Reads one screenful with clean whole-word wrapping
+- mre_read_file_display: Reads one screenful with clean whole-word wrapping
  *****************************************************************************/
 VMINT mre_read_file_display(VMWSTR path) {
     VMUINT nread = 0;
@@ -353,7 +406,6 @@ VMINT mre_read_file_display(VMWSTR path) {
     vm_file_close(f_read);
 
     while (currentLineCount < max_lines && idx < chunk_len) {
-        /* Skip leading spaces at the start of a wrapped line (preserve intentional indentation on fresh lines) */
         int line_start = idx;
         int cur = idx;
         int last_space_idx = -1;
@@ -485,7 +537,7 @@ VMINT mre_read_file_display(VMWSTR path) {
 }
 
 /*****************************************************************************
- * vertical_scrolling_ucs2_text: Used for the Page/Percent/Font info overlay
+- vertical_scrolling_ucs2_text: Used for the Page/Percent/Font/Theme info overlay
  *****************************************************************************/
 void vertical_scrolling_ucs2_text(VMWSTR ucs2_string) {
     int line_h = get_line_height();
@@ -496,13 +548,13 @@ void vertical_scrolling_ucs2_text(VMWSTR ucs2_string) {
         mre_draw_black_rectangle();
     }
 
-    vm_graphic_textout(buffer, MARGIN_LEFT, filledDsplByLines + top_pad, ucs2_string, wstrlen(ucs2_string), VM_COLOR_WHITE);
+    vm_graphic_textout(buffer, MARGIN_LEFT, filledDsplByLines + top_pad, ucs2_string, wstrlen(ucs2_string), get_fg_color());
     vm_graphic_flush_layer(layer_hdl, 1);
     filledDsplByLines += line_h;
 }
 
 /*****************************************************************************
- * checkFileExist
+- checkFileExist
  *****************************************************************************/
 void checkFileExist(void) {
     VMWCHAR appName[100];
@@ -524,16 +576,17 @@ void checkFileExist(void) {
 }
 
 /*****************************************************************************
- * mre_draw_black_rectangle
+- mre_draw_black_rectangle: Fills screen with active theme background
  *****************************************************************************/
 void mre_draw_black_rectangle(void) {
+    VMUINT16 bg = get_bg_color();
     filledDsplByLines = 0;
-    vm_graphic_fill_rect(buffer, MRE_SCREEN_START_X, MRE_SCREEN_START_Y, My_screen_width, My_screen_height, VM_COLOR_BLACK, VM_COLOR_BLACK);
+    vm_graphic_fill_rect(buffer, MRE_SCREEN_START_X, MRE_SCREEN_START_Y, My_screen_width, My_screen_height, bg, bg);
     vm_graphic_flush_layer(layer_hdl, 1);
 }
 
 /*****************************************************************************
- * create_app_txt_filename
+- create_app_txt_filename
  *****************************************************************************/
 void create_app_txt_filename(VMWSTR text) {
     VMWCHAR fullPath[100];
@@ -548,7 +601,7 @@ void create_app_txt_filename(VMWSTR text) {
 }
 
 /*****************************************************************************
- * create_auto_full_path_name
+- create_auto_full_path_name
  *****************************************************************************/
 void create_auto_full_path_name(VMWSTR result, VMWSTR fname) {
     VMINT drv;
@@ -566,28 +619,30 @@ void create_auto_full_path_name(VMWSTR result, VMWSTR fname) {
 }
 
 /*****************************************************************************
- * fromArrToDisplay: Renders wrapped lines with safe top/left bezel margins
+- fromArrToDisplay: Renders wrapped lines with active theme & bezel margins
  *****************************************************************************/
 void fromArrToDisplay(void) {
     VMINT curr_y = MARGIN_TOP;
     VMINT line_h = get_line_height();
+    VMUINT16 bg = get_bg_color();
+    VMUINT16 fg = get_fg_color();
     int i;
 
     vm_font_set_font_size(g_font_mode == 1 ? VM_LARGE_FONT : VM_SMALL_FONT);
-    vm_graphic_fill_rect(buffer, MRE_SCREEN_START_X, MRE_SCREEN_START_Y, My_screen_width, My_screen_height, VM_COLOR_BLACK, VM_COLOR_BLACK);
+    vm_graphic_fill_rect(buffer, MRE_SCREEN_START_X, MRE_SCREEN_START_Y, My_screen_width, My_screen_height, bg, bg);
 
     for (i = 0; i < currentLineCount; i++) {
         if (oneDisplay[i][0] != 0) {
-            vm_graphic_textout(buffer, MARGIN_LEFT, curr_y, oneDisplay[i], wstrlen(oneDisplay[i]), VM_COLOR_WHITE);
+            vm_graphic_textout(buffer, MARGIN_LEFT, curr_y, oneDisplay[i], wstrlen(oneDisplay[i]), fg);
         }
         curr_y += line_h;
     }
 
-    /* Subtle bottom-right progress bar along the bottom edge */
+    /* Subtle bottom-edge reading progress bar */
     if (endFlPosition > 0) {
         VMINT bar_w = ((My_screen_width - MARGIN_LEFT - MARGIN_RIGHT) * dynamicPosition) / endFlPosition;
         if (bar_w > 0) {
-            vm_graphic_fill_rect(buffer, MARGIN_LEFT, My_screen_height - 2, bar_w, 1, VM_COLOR_WHITE, VM_COLOR_WHITE);
+            vm_graphic_fill_rect(buffer, MARGIN_LEFT, My_screen_height - 2, bar_w, 1, fg, fg);
         }
     }
 
@@ -595,7 +650,7 @@ void fromArrToDisplay(void) {
 }
 
 /*****************************************************************************
- * draw_ucs2_text1
+- draw_ucs2_text1
  *****************************************************************************/
 void draw_ucs2_text1(void) {
     VMCHAR text3[100] = "Loading...";
@@ -604,13 +659,15 @@ void draw_ucs2_text1(void) {
     int wstr_len;
     int x;
     int y;
+    VMUINT16 bg = get_bg_color();
+    VMUINT16 fg = get_fg_color();
 
     vm_ascii_to_ucs2(text1, (strlen(text3) + 1) * 2, text3);
     wstr_len = vm_graphic_get_string_width(text1);
     x = (My_screen_width - wstr_len) / 2;
     y = (My_screen_height / 2) - font_height;
 
-    vm_graphic_fill_rect(buffer, 0, 0, My_screen_width, My_screen_height, VM_COLOR_BLACK, VM_COLOR_BLACK);
-    vm_graphic_textout(buffer, x, y, text1, vm_wstrlen(text1), VM_COLOR_WHITE);
+    vm_graphic_fill_rect(buffer, 0, 0, My_screen_width, My_screen_height, bg, bg);
+    vm_graphic_textout(buffer, x, y, text1, vm_wstrlen(text1), fg);
     vm_graphic_flush_layer(layer_hdl, 1);
 }
