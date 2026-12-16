@@ -6,82 +6,82 @@ VMFILE f_read;
 
 int filledDsplByLines = 0;
 int dynamicPosition = 0;
-int fiksedPosition = 0;
-int prviousFlPosit = 0;
+int pageStartPos = 0;
 int endFlPosition = 0;
-int myFlPosOld = 0;
-int myFlPosOld1 = 0;
-int myFlPosOld2 = 0;
-int pageCounter = 0;
-int lastPressedKey = 0;
-int endPressedKey = 0;
-
-int failoGalasPriesTai = 0;
-
+int pageCounter = 1;
 int lapu_kiekis = 0;
 int simbl_kiek_pirm_lape = 0;
-int x5_puslapiu_adr = 0;
-int xPressedKey = 0;
-int x10_procentu_lapu = 0;
-int x10_procentu_adr = 0;
-int trigeris_end = 0;
-int selector_use = 0;
-int clean_array = 0;
 int plusPage = 0;
 
-int myFlPosOld2Temp = 0;
-int myFlPosOld1Trig = 0;
+/* Page history stack so Up-arrow always lands on the exact previous page */
+int pageHistory[MAX_PAGE_HISTORY];
+int pageHistoryCount = 0;
 
-int simblKiekEinLape = 0;
+/* Font state: 0 = Normal (VM_SMALL_FONT), 1 = Large (VM_LARGE_FONT) */
+int g_font_mode = 0;
 
-VMWCHAR oneDisplay[20][61] = {0,0};
+VMWCHAR oneDisplay[MAX_DISPLAY_LINES][MAX_LINE_CHARS];
+int currentLineCount = 0;
 
 VMINT trigeris = 1;
 VMINT trigeris1 = 0;
 VMINT trigeris2 = 0;
-VMINT trigeris3 = 0;
-VMINT trigeris4 = 0;
-VMINT trigeris5 = 0;
 
 int My_screen_width = 0;
 int My_screen_height = 0;
 
 /*****************************************************************************
- * FUNCTION
- *  vm_main
- * DESCRIPTION
- *
- * PARAMETERS
- *
- *
- * RETURNS
- *	none
+ * Helper: Return active font line height in pixels
  *****************************************************************************/
+VMINT get_line_height(void) {
+    VMINT h = vm_graphic_get_character_height();
+    if (h <= 0) {
+        h = (g_font_mode == 1) ? 20 : 14;
+    }
+    return h + LINE_GAP;
+}
 
+/*****************************************************************************
+ * Helper: Return how many lines safely fit within top/bottom bezel margins
+ *****************************************************************************/
+VMINT get_lines_per_page(void) {
+    VMINT avail_h = My_screen_height - MARGIN_TOP - MARGIN_BOTTOM;
+    VMINT lh = get_line_height();
+    VMINT lines = avail_h / lh;
+    if (lines < 1) lines = 1;
+    if (lines > MAX_DISPLAY_LINES) lines = MAX_DISPLAY_LINES;
+    return lines;
+}
+
+/*****************************************************************************
+ * Helper: UTF-8 sequence byte length so multi-byte characters never split
+ *****************************************************************************/
+static int utf8_char_bytes(unsigned char c) {
+    if ((c & 0x80) == 0x00) return 1;
+    if ((c & 0xE0) == 0xC0) return 2;
+    if ((c & 0xF0) == 0xE0) return 3;
+    if ((c & 0xF8) == 0xF0) return 4;
+    return 1;
+}
+
+/*****************************************************************************
+ * vm_main
+ *****************************************************************************/
 void vm_main(void) {
     layer_hdl[0] = -1;
     My_screen_width = vm_graphic_get_screen_width();
     My_screen_height = vm_graphic_get_screen_height();
     vm_reg_sysevt_callback(handle_sysevt);
     vm_reg_keyboard_callback(handle_keyevt);
+    g_font_mode = 0;
     vm_font_set_font_size(VM_SMALL_FONT);
     checkFileExist();
 }
 
 /*****************************************************************************
- * FUNCTION
- *  handle_sysevt
- * DESCRIPTION
- *  This function handles system events
- * PARAMETERS
- *  event		    	[IN]      message id
- *  param               [IN]      parameter
- * RETURNS
- *	none
+ * handle_sysevt
  *****************************************************************************/
-
 void handle_sysevt(VMINT message, VMINT param) {
-
     switch (message) {
         case VM_MSG_CREATE:
         case VM_MSG_ACTIVE:
@@ -93,174 +93,112 @@ void handle_sysevt(VMINT message, VMINT param) {
 
         case VM_MSG_PAINT:
             vm_switch_power_saving_mode(turn_off_mode);
-            
-            if (trigeris1 == 1) {trigeris2 = 1;}
-            if (trigeris == 0) {trigeris1 = 1;}
-            if (trigeris2 == 1) {vm_exit_app();}
 
-            if (dynamicPosition != 0) {
-               fromArrToDisplay();
-            } else {
-               mre_read_file_display(file_pathw);
-               if (failoGalasPriesTai != 1) {mre_read_file_display(file_pathw);}
-            }
+            if (trigeris1 == 1) { trigeris2 = 1; }
+            if (trigeris == 0) { trigeris1 = 1; }
+            if (trigeris2 == 1) { vm_exit_app(); }
 
+            vm_font_set_font_size(g_font_mode == 1 ? VM_LARGE_FONT : VM_SMALL_FONT);
+            dynamicPosition = pageStartPos;
+            mre_read_file_display(file_pathw);
             break;
 
         case VM_MSG_INACTIVE:
-
             vm_switch_power_saving_mode(turn_on_mode);
-            if (layer_hdl[0] != -1) vm_graphic_delete_layer(layer_hdl[0]);
+            if (layer_hdl[0] != -1) {
+                vm_graphic_delete_layer(layer_hdl[0]);
+                layer_hdl[0] = -1;
+            }
             break;
 
         case VM_MSG_QUIT:
-            if (layer_hdl[0] != -1) vm_graphic_delete_layer(layer_hdl[0]);
+            if (layer_hdl[0] != -1) {
+                vm_graphic_delete_layer(layer_hdl[0]);
+                layer_hdl[0] = -1;
+            }
             break;
     }
 }
 
 /*****************************************************************************
- * FUNCTION
- *  handle_keyevt
- * DESCRIPTION
- *
- * PARAMETERS
- *
- *
- * RETURNS
- *	none
+ * handle_keyevt
  *****************************************************************************/
-
 void handle_keyevt(VMINT event, VMINT keycode) {
     VMWCHAR *FILE_PATH = NULL;
     VMCHAR cPageCnter[101] = {0};
     VMWCHAR cPageCnterX[101];
     VMCHAR cpercentPosition[101] = {0};
     VMWCHAR cpercentPositionX[101];
+    VMCHAR cFontInfo[101] = {0};
+    VMWCHAR cFontInfoX[101];
+    int percentData = 0;
 
-    int percentData; 
+    if (event != VM_KEY_EVENT_UP) {
+        return;
+    }
 
-    int trigerisq = 0;     //trigeris nustatymui "fiksedPosition = 0" po uzkrauto puslapio 
-    int countertriger = 0; //trigeris didinti +1 kounteri ar ne
-
-    if (event == VM_KEY_EVENT_UP && keycode == VM_KEY_RIGHT_SOFTKEY) {
+    /* Exit app */
+    if (keycode == VM_KEY_RIGHT_SOFTKEY) {
         if (layer_hdl[0] != -1) {
             vm_graphic_delete_layer(layer_hdl[0]);
             layer_hdl[0] = -1;
         }
         vm_exit_app();
+        return;
     }
 
-    if (event == VM_KEY_EVENT_UP && keycode == VM_KEY_LEFT_SOFTKEY) {
-        selector_use = 1;
+    /* Open file selector */
+    if (keycode == VM_KEY_LEFT_SOFTKEY) {
         vm_selector_run(0, FILE_PATH, file);
+        return;
     }
 
-    if (event == VM_KEY_EVENT_UP && keycode == VM_KEY_DOWN) {
-       //Jei ne failo galas pries uzkrovima
-       if (fiksedPosition != dynamicPosition) {
-          prviousFlPosit = fiksedPosition;
-       }
+    /* '*' (STAR): Toggle Font Size between Normal and Large */
+    if (keycode == VM_KEY_STAR) {
+        g_font_mode = (g_font_mode == 0) ? 1 : 0;
+        vm_font_set_font_size(g_font_mode == 1 ? VM_LARGE_FONT : VM_SMALL_FONT);
 
-       fiksedPosition = dynamicPosition;
-
-       fromArrToDisplay();
-       if (failoGalasPriesTai != 1) {mre_read_file_display(file_pathw);}
-
-       //Jei ne failo galas po uzkrovimo
-       if (fiksedPosition != dynamicPosition) {
-          countertriger = 1;
-       }
-
-       //Jei failo galas ir failoGalasPriesTai == 0 && pageCounter != 1 arba dvieju lapu tekstas
-       if (fiksedPosition == dynamicPosition && failoGalasPriesTai == 0 && pageCounter != 1 || fiksedPosition == dynamicPosition && prviousFlPosit == 0 && failoGalasPriesTai == 0) {
-          countertriger = 1;
-          failoGalasPriesTai = 1;
-       }
-
-       if (dynamicPosition > 0 && dynamicPosition == prviousFlPosit && failoGalasPriesTai == 0 && pageCounter == 1) {
-          countertriger = 1;
-          failoGalasPriesTai = 1;
-       }
-
-       //Jei antras lapas ir lastPressedKey == 2 ?
-       if (dynamicPosition != 0 && dynamicPosition == fiksedPosition && lastPressedKey == 2) {
-          countertriger = 1;
-       }
-
-       if (dynamicPosition == 0 && fiksedPosition == 0 && prviousFlPosit == 0) {
-          countertriger = 0;
-       }
-
-      if (pageCounter == lapu_kiekis) { countertriger = 0; }
-
-      //vieno lapo tekstas
-      if (countertriger == 1) {pageCounter = pageCounter + 1;}
-
-      if (xPressedKey == 1) {xPressedKey = 0;}
-
-      myFlPosOld2Temp = 0;
-
-      //myFlPosOld2 = 0;
-
-      myFlPosOld1Trig = 0;
-
-      filledDsplByLines = 0;  
-
-      lastPressedKey = 3;
-
-    }
-
-    if (event == VM_KEY_EVENT_UP && keycode == VM_KEY_UP) {
-        trigeris3 = 0;
-        if (fiksedPosition == prviousFlPosit && pageCounter != lapu_kiekis && xPressedKey != 1 || prviousFlPosit == 0 && dynamicPosition != 0 ) {
-            dynamicPosition = 0;
-            trigerisq = 1;
-        }
-        else if (dynamicPosition - fiksedPosition == myFlPosOld1 && myFlPosOld2 == 0 || myFlPosOld1Trig == 1) {
-           myFlPosOld1Trig = 1;
-           dynamicPosition = myFlPosOld1;
-        }
-        else { 
-           if (myFlPosOld2Temp == 0) {myFlPosOld2Temp = myFlPosOld2;}
-           if (lastPressedKey == 2) {myFlPosOld2 = myFlPosOld2Temp;}
-           dynamicPosition = myFlPosOld2;
-
-        }
-
-        if (pageCounter != 1 && fiksedPosition != dynamicPosition && lastPressedKey != 2) {
-           pageCounter = pageCounter - 1;
-        }
-
-        clean_array = 1;
-        selector_use = 1;
-
+        /* Recalculate estimated total pages for the new font size */
+        lapu_kiekis = 0;
+        simbl_kiek_pirm_lape = 0;
+        dynamicPosition = pageStartPos;
         mre_read_file_display(file_pathw);
-        clean_array = 0;
-        selector_use = 0;
-
-        if (failoGalasPriesTai != 1) {mre_read_file_display(file_pathw);}
-
-        if (trigerisq == 1) {
-           fiksedPosition = 0;
-           trigerisq = 0;
-        }
-
-        filledDsplByLines = 0;  
-        lastPressedKey = 2;
+        return;
     }
 
-    if (event == VM_KEY_EVENT_UP && keycode == VM_KEY_NUM1) {
-        //percentData = (dynamicPosition * 100) / endFlPosition;
-        percentData = (simblKiekEinLape * 100) / endFlPosition;
-
-        if (failoGalasPriesTai == 1) { percentData = 100; }
-        if (lapu_kiekis < 0) { lapu_kiekis = 1; }
-
-        if (endPressedKey == 1) {
-           endPressedKey = 0;
-           pageCounter = lapu_kiekis;
+    /* DOWN: Next Page */
+    if (keycode == VM_KEY_DOWN) {
+        if (dynamicPosition < endFlPosition) {
+            if (pageHistoryCount < MAX_PAGE_HISTORY) {
+                pageHistory[pageHistoryCount++] = pageStartPos;
+            }
+            pageStartPos = dynamicPosition;
+            pageCounter++;
+            mre_read_file_display(file_pathw);
         }
+        return;
+    }
+
+    /* UP: Previous Page */
+    if (keycode == VM_KEY_UP) {
+        if (pageHistoryCount > 0) {
+            pageStartPos = pageHistory[--pageHistoryCount];
+            if (pageCounter > 1) pageCounter--;
+            dynamicPosition = pageStartPos;
+            mre_read_file_display(file_pathw);
+        } else if (pageStartPos > 0) {
+            pageStartPos = 0;
+            pageCounter = 1;
+            dynamicPosition = 0;
+            mre_read_file_display(file_pathw);
+        }
+        return;
+    }
+
+    /* NUM 1: Show Page / Percentage / Font Info */
+    if (keycode == VM_KEY_NUM1) {
+        if (lapu_kiekis < 1) { lapu_kiekis = 1; }
+        if (pageCounter > lapu_kiekis) { lapu_kiekis = pageCounter; }
 
         vertical_scrolling_ucs2_text(file_pathw);
 
@@ -268,371 +206,315 @@ void handle_keyevt(VMINT event, VMINT keycode) {
         vm_ascii_to_ucs2(cPageCnterX, (strlen(cPageCnter) + 1) * 2, cPageCnter);
         vertical_scrolling_ucs2_text(cPageCnterX);
 
-        percentData = (dynamicPosition * 100) / endFlPosition;
-        if (failoGalasPriesTai == 1) { percentData = 100; }
-        if (pageCounter == lapu_kiekis) { percentData = 100; }
+        if (endFlPosition > 0) {
+            percentData = (dynamicPosition * 100) / endFlPosition;
+        }
+        if (dynamicPosition >= endFlPosition) { percentData = 100; }
 
-        sprintf(cpercentPosition, "Percent: %d", percentData);
+        sprintf(cpercentPosition, "Percent: %d%%", percentData);
         vm_ascii_to_ucs2(cpercentPositionX, (strlen(cpercentPosition) + 1) * 2, cpercentPosition);
         vertical_scrolling_ucs2_text(cpercentPositionX);
-        filledDsplByLines = 0;  
-       
+
+        sprintf(cFontInfo, "Font (*): %s", g_font_mode == 1 ? "Large" : "Normal");
+        vm_ascii_to_ucs2(cFontInfoX, (strlen(cFontInfo) + 1) * 2, cFontInfo);
+        vertical_scrolling_ucs2_text(cFontInfoX);
+
+        filledDsplByLines = 0;
+        return;
     }
 
-    if (event == VM_KEY_EVENT_UP && keycode == VM_KEY_NUM9) {
-       //if (endFlPosition > 380) {
-       if (endFlPosition > 1200) {
-          dynamicPosition = endFlPosition - 380;
-          fiksedPosition = endFlPosition - 380;
-          prviousFlPosit = endFlPosition - 380;
-          percentData = 100;
-          failoGalasPriesTai = 1;
-          mre_read_file_display(file_pathw);
-          endPressedKey = 1;
-          trigeris_end = 1;
-       }
-
-    }
-
-    if (event == VM_KEY_EVENT_UP && keycode == VM_KEY_NUM7) {
+    /* NUM 7: Jump to Start of File */
+    if (keycode == VM_KEY_NUM7) {
+        pageHistoryCount = 0;
+        pageStartPos = 0;
         dynamicPosition = 0;
-        fiksedPosition = 0;
-        prviousFlPosit = 0;
-        lapu_kiekis = 0;
-        failoGalasPriesTai = 0;
-        lastPressedKey = 0;
-        mre_read_file_display(file_pathw);
         pageCounter = 1;
-        myFlPosOld1 = 0;
-        trigeris_end = 0;
-
+        mre_read_file_display(file_pathw);
+        return;
     }
 
-    if (event == VM_KEY_EVENT_UP && keycode == VM_KEY_NUM8) {
-
-
-       x5_puslapiu_adr = dynamicPosition + (simbl_kiek_pirm_lape * 4);
-
-       if (x5_puslapiu_adr < endFlPosition - 380 && endFlPosition > 380 ) {
-       //if (x5_puslapiu_adr < endFlPosition - 380) {
-          dynamicPosition = x5_puslapiu_adr;
-          fiksedPosition = x5_puslapiu_adr;
-          prviousFlPosit = x5_puslapiu_adr;
-          pageCounter = pageCounter + 5;
-          mre_read_file_display(file_pathw);
-          xPressedKey = 1;
-       }
-
-       if (x5_puslapiu_adr >= endFlPosition - 380 && trigeris_end != 1) {
-          dynamicPosition = endFlPosition - 380;
-          fiksedPosition = endFlPosition - 380;
-          prviousFlPosit = endFlPosition - 380;
-          percentData = 100;
-          failoGalasPriesTai = 1;
-          mre_read_file_display(file_pathw);
-          endPressedKey = 1;
-          trigeris_end = 1;
-          pageCounter = lapu_kiekis;
-       }
-
+    /* NUM 9: Jump to End of File */
+    if (keycode == VM_KEY_NUM9) {
+        int step = (simbl_kiek_pirm_lape > 0) ? simbl_kiek_pirm_lape : 380;
+        if (endFlPosition > step) {
+            if (pageHistoryCount < MAX_PAGE_HISTORY) {
+                pageHistory[pageHistoryCount++] = pageStartPos;
+            }
+            pageStartPos = endFlPosition - step;
+            dynamicPosition = pageStartPos;
+            if (lapu_kiekis > 0) pageCounter = lapu_kiekis;
+            mre_read_file_display(file_pathw);
+        }
+        return;
     }
 
- if (event == VM_KEY_EVENT_UP && keycode == VM_KEY_NUM6) {
-
-       x10_procentu_lapu = (lapu_kiekis * 9) / 100;
-       x10_procentu_adr = dynamicPosition + (simbl_kiek_pirm_lape * x10_procentu_lapu);
-
-       if (x10_procentu_lapu >= 1 && x10_procentu_adr < endFlPosition - 380) {
-          dynamicPosition = x10_procentu_adr;
-          fiksedPosition = x10_procentu_adr;
-          prviousFlPosit = x10_procentu_adr;
-          pageCounter = pageCounter + x10_procentu_lapu + 1;
-          mre_read_file_display(file_pathw);
-          xPressedKey = 1;
-       }
-
-       if (x10_procentu_adr >= endFlPosition - 380 && trigeris_end != 1) {
-          dynamicPosition = endFlPosition - 380;
-          fiksedPosition = endFlPosition - 380;
-          prviousFlPosit = endFlPosition - 380;
-          percentData = 100;
-          failoGalasPriesTai = 1;
-          mre_read_file_display(file_pathw);
-          endPressedKey = 1;
-          trigeris_end = 1;
-       }
-
+    /* NUM 8: Jump Forward ~5 Pages */
+    if (keycode == VM_KEY_NUM8) {
+        int step = (simbl_kiek_pirm_lape > 0) ? simbl_kiek_pirm_lape : 380;
+        int target = pageStartPos + (step * 5);
+        if (endFlPosition > step) {
+            if (pageHistoryCount < MAX_PAGE_HISTORY) {
+                pageHistory[pageHistoryCount++] = pageStartPos;
+            }
+            if (target >= endFlPosition - step) {
+                target = endFlPosition - step;
+                if (lapu_kiekis > 0) pageCounter = lapu_kiekis;
+            } else {
+                pageCounter += 5;
+            }
+            pageStartPos = target;
+            dynamicPosition = target;
+            mre_read_file_display(file_pathw);
+        }
+        return;
     }
 
+    /* NUM 6: Jump Forward ~10% */
+    if (keycode == VM_KEY_NUM6) {
+        int jump_bytes = endFlPosition / 10;
+        int step = (simbl_kiek_pirm_lape > 0) ? simbl_kiek_pirm_lape : 380;
+        if (jump_bytes > 0 && endFlPosition > step) {
+            int target = pageStartPos + jump_bytes;
+            if (pageHistoryCount < MAX_PAGE_HISTORY) {
+                pageHistory[pageHistoryCount++] = pageStartPos;
+            }
+            if (target >= endFlPosition - step) {
+                target = endFlPosition - step;
+                if (lapu_kiekis > 0) pageCounter = lapu_kiekis;
+            } else {
+                int jump_pages = (lapu_kiekis > 0) ? (lapu_kiekis / 10) : 1;
+                if (jump_pages < 1) jump_pages = 1;
+                pageCounter += jump_pages;
+            }
+            pageStartPos = target;
+            dynamicPosition = target;
+            mre_read_file_display(file_pathw);
+        }
+        return;
+    }
 }
 
 /*****************************************************************************
- * FUNCTION
- *  file
- * DESCRIPTION
- *
- * PARAMETERS
- *
- *
- * RETURNS
- *	none
+ * file: Callback when user selects a new text file
  *****************************************************************************/
-
 VMINT file(VMWCHAR *FILE_PATH, VMINT wlen) {
-
     trigeris = 1;
     trigeris1 = 0;
     trigeris2 = 0;
-    trigeris3 = 0;
-    trigeris4 = 0;
-    trigeris5 = 0;
 
     vm_wstrcpy(file_pathw, FILE_PATH);
     pageCounter = 1;
-    failoGalasPriesTai = 0;
     filledDsplByLines = 0;
     dynamicPosition = 0;
-    fiksedPosition = 0;
-    prviousFlPosit = 0;
-    lastPressedKey = 0;
+    pageStartPos = 0;
+    pageHistoryCount = 0;
     lapu_kiekis = 0;
     simbl_kiek_pirm_lape = 0;
-    x5_puslapiu_adr = 0;
-    xPressedKey = 0;
-    x10_procentu_lapu = 0;
-    x10_procentu_adr = 0;
-    trigeris_end = 0;
-    simblKiekEinLape = 0;
+
     f_read = vm_file_open(file_pathw, MODE_READ, FALSE);
-    vm_file_seek(f_read, 0, BASE_END);
-    endFlPosition = vm_file_tell(f_read);
-    vm_file_close(f_read);
+    if (f_read >= 0) {
+        vm_file_seek(f_read, 0, BASE_END);
+        endFlPosition = vm_file_tell(f_read);
+        vm_file_close(f_read);
+    }
 
     return 0;
 }
 
 /*****************************************************************************
- * FUNCTION
- *  mre_read_file_display
- * DESCRIPTION
- *  This function displays file's cotent on display as 20 text lines
- *  which is actually input textbox
- * PARAMETERS
- *  file name				[IN]      name of file
- * RETURNS
- *	result                  [OUT]     some code for error and success
+ * mre_read_file_display: Reads one screenful with clean whole-word wrapping
  *****************************************************************************/
 VMINT mre_read_file_display(VMWSTR path) {
+    VMUINT nread = 0;
+    char chunk[1024];
+    int chunk_len = 0;
+    int idx = 0;
 
-    VMUINT nread;
+    VMINT max_w = My_screen_width - MARGIN_LEFT - MARGIN_RIGHT;
+    VMINT max_lines = get_lines_per_page();
+    VMWCHAR ucs2_buf[MAX_LINE_CHARS + 4];
+    char line_utf8[256];
 
-    VMWCHAR sKonv_stringas[MRE_STR_SIZE_MAX + 23] = {0};
-    VMCHAR value1[60 + 1] = {0};
-    VMCHAR vns_simbl[1 + 1] = {0};
-    VMCHAR value10[MRE_STR_SIZE_MAX + 23] = {0}; //uodega max 15 simboliu ilgio? 20 ?
-    VMCHAR nauj_strng[60 + 1] = {0};
-    VMCHAR konv_stringas[MRE_STR_SIZE_MAX + 23] = {0}; //124?
-    //VMWCHAR konv_stringas[MRE_STR_SIZE_MAX + 23];
+    vm_font_set_font_size(g_font_mode == 1 ? VM_LARGE_FONT : VM_SMALL_FONT);
 
-    int myFlPosBackCurr = 0;
-
-    //if(trigeris5 == 0) {mre_draw_black_rectangle();}
-    if(trigeris5 == 0) {draw_ucs2_text1();}
-
-    if (clean_array == 0) {
-       memset(oneDisplay, 0, sizeof(oneDisplay[0][0]) * 20 * 61);
-    }
+    memset(oneDisplay, 0, sizeof(oneDisplay));
+    currentLineCount = 0;
+    plusPage = 0;
 
     f_read = vm_file_open(path, MODE_READ, FALSE);
-
-    vm_file_seek(f_read, dynamicPosition, BASE_CURR);  // Permetame kursoriu i pozicija
-
-    myFlPosOld2 = myFlPosOld;
-    myFlPosOld = prviousFlPosit;
-    myFlPosBackCurr = dynamicPosition;
-    if (myFlPosOld1 == 0) {myFlPosOld1 = dynamicPosition;}
-
-    int i, plotis, strng_plot, isve_i_ekr_eil_sk, nauj_strng_ilg, combUodegosIlgis, uodegosIlgis, ilgism, trigerisp;
-
-    plotis = 0;
-    strng_plot = 0;
-    isve_i_ekr_eil_sk = 0;
-    nauj_strng_ilg = 0;
-    combUodegosIlgis = 0;
-    uodegosIlgis = 0;
-    plusPage = 0;
-    ilgism = 0;
-    trigerisp = 0;
-
-    for (i = 0; i < 20; i++) { // 20 tekstiniu ekrano eiluciu
-
-        if (ilgism < 61) {
-           vm_file_read(f_read, value1, 61, &nread);  // constants: on 240' display on one text line 60 slimest symbols "." or 15 widest symbols "--"
-           value1[nread] = '\0';
-           dynamicPosition = vm_file_tell(f_read);  // Issaugome dabartine kursoriaus pozicija faile
-           strcat(value10, value1);
-           ilgism = strlen(value10);
-        }
-
-        char *ptr = value10;
-
-        while (*ptr != '\0') {
-
-            if (*ptr != '\n') { 
-               sprintf(vns_simbl, "%c", *ptr);
-               strcat(nauj_strng, vns_simbl);
-            }
-
-            ilgism = strlen(nauj_strng);
-
-            if (isve_i_ekr_eil_sk < 20 && ilgism > 14 || isve_i_ekr_eil_sk < 20 && *ptr == '\n' || isve_i_ekr_eil_sk < 20 && vm_file_is_eof(f_read)) {
-               vm_chset_convert(VM_CHSET_UTF8, VM_CHSET_UCS2, nauj_strng, konv_stringas, (ilgism + 1) * 2);
-               //vm_ascii_to_ucs2(konv_stringas, (ilgism + 1) * 2, nauj_strng);
-               vm_wstrcpy(sKonv_stringas, (VMWSTR)konv_stringas);
-               strng_plot = vm_graphic_get_string_width(sKonv_stringas);
-            }
-
-            if (strng_plot > 235 && isve_i_ekr_eil_sk < 20 || *ptr == '\n' && isve_i_ekr_eil_sk < 20) {
-
-                //if (fiksedPosition == 0 || selector_use == 1) {vertical_scrolling_ucs2_text(sKonv_stringas);}
-                if (fiksedPosition == 0 && trigeris3 == 0 || selector_use == 1 && trigeris3 == 0) {
-                   //vertical_scrolling_ucs2_text(sKonv_stringas);
-                   vm_wstrcpy((VMWSTR)&oneDisplay[isve_i_ekr_eil_sk - 1][61], sKonv_stringas);
-                   trigerisp = 1;
-                }
-                if (clean_array == 0) {
-                   vm_wstrcpy((VMWSTR)&oneDisplay[isve_i_ekr_eil_sk - 1][61], sKonv_stringas);
-                   trigeris4 = 1;
-                }
-                isve_i_ekr_eil_sk = isve_i_ekr_eil_sk + 1;
-                strcpy(nauj_strng, "");
-                strng_plot = 0;
-            }
-
-            ptr++;
-        }
-
-        strcpy(value10, nauj_strng);
-        strcpy(nauj_strng, "");
-        if (vm_file_is_eof(f_read) || isve_i_ekr_eil_sk == 20) { break; }
-    }
- 
-     dynamicPosition = dynamicPosition - ilgism;
-     if (endFlPosition > 0 && dynamicPosition > endFlPosition) {dynamicPosition = endFlPosition;}
-
-     simblKiekEinLape = dynamicPosition;
-
-    if (vm_file_is_eof(f_read)) {
-
-        if (isve_i_ekr_eil_sk < 20 && strng_plot != 0 && sKonv_stringas != L'\0') {
-
-            //if (fiksedPosition == 0 || selector_use == 1) {vertical_scrolling_ucs2_text(sKonv_stringas);}
-            if (fiksedPosition == 0 && trigeris3 == 0 || selector_use == 1 && trigeris3 == 0) {
-               //vertical_scrolling_ucs2_text(sKonv_stringas);
-               vm_wstrcpy((VMWSTR)&oneDisplay[isve_i_ekr_eil_sk - 1][61], sKonv_stringas);
-               trigerisp = 1;
-            }
-            if (clean_array == 0) {
-               vm_wstrcpy((VMWSTR)&oneDisplay[isve_i_ekr_eil_sk - 1][61], sKonv_stringas);
-               trigeris4 = 1;
-            }
-            dynamicPosition = myFlPosBackCurr;
-            if (isve_i_ekr_eil_sk == 0 && wstrlen(sKonv_stringas) < 7 && dynamicPosition != 0) {
-               //pageCounter = pageCounter + 1;
-               //lapu_kiekis = lapu_kiekis + 1;
-               plusPage = 1;
-            }
-        }
-
-        if (endFlPosition == dynamicPosition) {dynamicPosition = myFlPosBackCurr;}
-
-        strcpy(value10, "");
+    if (f_read < 0) {
+        return -1;
     }
 
+    vm_file_seek(f_read, pageStartPos, BASE_BEGIN);
+    vm_file_read(f_read, chunk, sizeof(chunk) - 1, &nread);
+    chunk_len = (int)nread;
+    chunk[chunk_len] = '\0';
     vm_file_close(f_read);
 
-     if (lapu_kiekis == 0) {
+    while (currentLineCount < max_lines && idx < chunk_len) {
+        /* Skip leading spaces at the start of a wrapped line (preserve intentional indentation on fresh lines) */
+        int line_start = idx;
+        int cur = idx;
+        int last_space_idx = -1;
+        int last_fit_idx = -1;
+        int hit_newline = 0;
 
-       lapu_kiekis = endFlPosition / dynamicPosition;
-       if (((float)endFlPosition / dynamicPosition) - lapu_kiekis != 0) {lapu_kiekis = lapu_kiekis + 1;}
+        while (cur < chunk_len) {
+            unsigned char ch = (unsigned char)chunk[cur];
 
+            if (ch == '\r') {
+                cur++;
+                continue;
+            }
+            if (ch == '\n') {
+                hit_newline = 1;
+                break;
+            }
+
+            int clen = utf8_char_bytes(ch);
+            if (cur + clen > chunk_len) {
+                break;
+            }
+
+            int cand_bytes = (cur + clen) - line_start;
+            if (cand_bytes >= (int)sizeof(line_utf8) - 2) {
+                break;
+            }
+
+            /* Build clean UTF-8 candidate without '\r' */
+            int out_j = 0;
+            int k;
+            for (k = line_start; k < cur + clen; k++) {
+                if (chunk[k] != '\r') {
+                    line_utf8[out_j++] = chunk[k];
+                }
+            }
+            line_utf8[out_j] = '\0';
+
+            memset(ucs2_buf, 0, sizeof(ucs2_buf));
+            vm_chset_convert(VM_CHSET_UTF8, VM_CHSET_UCS2, line_utf8, (VMCHAR *)ucs2_buf, sizeof(ucs2_buf) - 2);
+
+            if (vm_graphic_get_string_width(ucs2_buf) > max_w) {
+                break;
+            }
+
+            last_fit_idx = cur + clen;
+            if (ch == ' ' || ch == '\t') {
+                last_space_idx = cur + clen;
+            }
+
+            cur += clen;
+        }
+
+        int line_end = cur;
+        int next_idx = cur;
+
+        if (hit_newline) {
+            line_end = cur;
+            next_idx = cur + 1;
+        } else if (cur >= chunk_len) {
+            line_end = chunk_len;
+            next_idx = chunk_len;
+        } else {
+            /* Line exceeded max_w: prefer breaking at the last space so words stay intact */
+            if (last_space_idx > line_start) {
+                line_end = last_space_idx;
+                next_idx = last_space_idx;
+                /* Trim trailing spaces from the drawn line */
+                while (line_end > line_start && (chunk[line_end - 1] == ' ' || chunk[line_end - 1] == '\t')) {
+                    line_end--;
+                }
+                /* Skip extra spaces at the start of the next wrapped line */
+                while (next_idx < chunk_len && (chunk[next_idx] == ' ' || chunk[next_idx] == '\t')) {
+                    next_idx++;
+                }
+            } else if (last_fit_idx > line_start) {
+                /* Single word or divider wider than screen: fall back to character break */
+                line_end = last_fit_idx;
+                next_idx = last_fit_idx;
+            } else {
+                int clen = utf8_char_bytes((unsigned char)chunk[line_start]);
+                line_end = line_start + clen;
+                next_idx = line_end;
+            }
+        }
+
+        /* Convert finalized line into oneDisplay[currentLineCount] */
+        int out_j = 0;
+        int k;
+        for (k = line_start; k < line_end && out_j < (int)sizeof(line_utf8) - 2; k++) {
+            if (chunk[k] != '\r' && chunk[k] != '\n') {
+                line_utf8[out_j++] = chunk[k];
+            }
+        }
+        line_utf8[out_j] = '\0';
+
+        memset(ucs2_buf, 0, sizeof(ucs2_buf));
+        if (out_j > 0) {
+            vm_chset_convert(VM_CHSET_UTF8, VM_CHSET_UCS2, line_utf8, (VMCHAR *)ucs2_buf, sizeof(ucs2_buf) - 2);
+            vm_wstrncpy(oneDisplay[currentLineCount], ucs2_buf, MAX_LINE_CHARS - 1);
+            oneDisplay[currentLineCount][MAX_LINE_CHARS - 1] = 0;
+        } else {
+            oneDisplay[currentLineCount][0] = 0;
+        }
+
+        currentLineCount++;
+        idx = next_idx;
     }
 
-    if (simbl_kiek_pirm_lape == 0) {
-
-       simbl_kiek_pirm_lape = dynamicPosition;
-
+    dynamicPosition = pageStartPos + idx;
+    if (endFlPosition > 0 && dynamicPosition > endFlPosition) {
+        dynamicPosition = endFlPosition;
     }
 
-    if (selector_use == 1) {
-       selector_use = 0;
+    int bytes_on_page = dynamicPosition - pageStartPos;
+    if (bytes_on_page > 0 && simbl_kiek_pirm_lape == 0) {
+        simbl_kiek_pirm_lape = bytes_on_page;
     }
 
-    filledDsplByLines = 0;
-    if (trigeris4 == 1) {trigeris3 = 1;}
-    trigeris5 = 1;
+    if (lapu_kiekis == 0 && bytes_on_page > 0 && endFlPosition > 0) {
+        lapu_kiekis = endFlPosition / bytes_on_page;
+        if ((endFlPosition % bytes_on_page) != 0) {
+            lapu_kiekis++;
+        }
+    }
 
-    if(trigerisp == 1){
-      fromArrToDisplay();
-    } else {
-      vm_graphic_line_ex(layer_hdl[0], 2, 318, 237, 318);
-      vm_graphic_flush_layer(layer_hdl, 1);}
-
+    fromArrToDisplay();
     return 0;
 }
 
 /*****************************************************************************
- * FUNCTION
- *  vertical_scrolling_ucs2_text
- * DESCRIPTION
- *
- * PARAMETERS
- *
- * RETURNS
- *
+ * vertical_scrolling_ucs2_text: Used for the Page/Percent/Font info overlay
  *****************************************************************************/
 void vertical_scrolling_ucs2_text(VMWSTR ucs2_string) {
-
-    int font_height = 16;
-    int i;
-    int abc = 0;
+    int line_h = get_line_height();
+    int top_pad = 0;
 
     if (filledDsplByLines == 0) {
-       abc = 2;
-       mre_draw_black_rectangle();
+        top_pad = MARGIN_TOP;
+        mre_draw_black_rectangle();
     }
 
-    vm_graphic_clear_layer_bg(layer_hdl[0]);
-    //vm_graphic_textout_by_baseline(buffer, MRE_SCREEN_START_X, filledDsplByLines + abc, ucs2_string, wstrlen(ucs2_string), VM_COLOR_WHITE, 12);
-    vm_graphic_textout_by_baseline(buffer, MRE_SCREEN_START_X, filledDsplByLines + abc, ucs2_string, wstrlen(ucs2_string), VM_COLOR_BLACK, 12);
+    vm_graphic_textout(buffer, MARGIN_LEFT, filledDsplByLines + top_pad, ucs2_string, wstrlen(ucs2_string), VM_COLOR_WHITE);
     vm_graphic_flush_layer(layer_hdl, 1);
-    filledDsplByLines += font_height;
+    filledDsplByLines += line_h;
 }
 
 /*****************************************************************************
- * FUNCTION
- *  checkFileExist
- * DESCRIPTION
- *
- * PARAMETERS
- *
- * RETURNS
- *
+ * checkFileExist
  *****************************************************************************/
 void checkFileExist(void) {
-
     VMWCHAR appName[100];
 
     create_app_txt_filename(appName);
     create_auto_full_path_name(file_pathw, appName);
 
     f_read = vm_file_open(file_pathw, MODE_READ, FALSE);
-
     pageCounter = 1;
 
     if (f_read < 0) {
         vm_file_close(f_read);
-        selector_use = 1;
         trigeris = vm_selector_run(0, 0, file);
     } else {
         vm_file_seek(f_read, 0, BASE_END);
@@ -642,36 +524,18 @@ void checkFileExist(void) {
 }
 
 /*****************************************************************************
- * FUNCTION
- *  mre_draw_black_rectangle
- * DESCRIPTION
- *  This function draws rectangle on screen
- * PARAMETERS
- *
- * RETURNS
- *
+ * mre_draw_black_rectangle
  *****************************************************************************/
 void mre_draw_black_rectangle(void) {
-
     filledDsplByLines = 0;
-
-    //vm_graphic_fill_rect(buffer, MRE_SCREEN_START_X, MRE_SCREEN_START_Y, My_screen_width, My_screen_height, VM_COLOR_BLACK, VM_COLOR_BLACK);
-    vm_graphic_fill_rect(buffer, MRE_SCREEN_START_X, MRE_SCREEN_START_Y, My_screen_width, My_screen_height, VM_COLOR_WHITE, VM_COLOR_WHITE);
+    vm_graphic_fill_rect(buffer, MRE_SCREEN_START_X, MRE_SCREEN_START_Y, My_screen_width, My_screen_height, VM_COLOR_BLACK, VM_COLOR_BLACK);
     vm_graphic_flush_layer(layer_hdl, 1);
 }
 
 /*****************************************************************************
- * FUNCTION
- *  create_app_txt_filename
- * DESCRIPTION
- *  
- * PARAMETERS
- *
- * RETURNS
- *
+ * create_app_txt_filename
  *****************************************************************************/
 void create_app_txt_filename(VMWSTR text) {
-
     VMWCHAR fullPath[100];
     VMWCHAR appName[100];
     VMWCHAR wfile_extension[4];
@@ -681,188 +545,72 @@ void create_app_txt_filename(VMWSTR text) {
     vm_ascii_to_ucs2(wfile_extension, 8, "txt");
     vm_wstrncpy(text, appName, vm_wstrlen(appName) - 3);
     vm_wstrcat(text, wfile_extension);
-
 }
+
 /*****************************************************************************
- * FUNCTION
- *  create_auto_full_path_name
- * DESCRIPTION
- *  
- * PARAMETERS
- *
- * RETURNS
- *
+ * create_auto_full_path_name
  *****************************************************************************/
 void create_auto_full_path_name(VMWSTR result, VMWSTR fname) {
-
     VMINT drv;
     VMCHAR fAutoFileName[100];
     VMWCHAR wAutoFileName[100];
 
     if ((drv = vm_get_removable_driver()) < 0) {
-       drv = vm_get_system_driver();
+        drv = vm_get_system_driver();
     }
 
     sprintf(fAutoFileName, "%c:\\", drv);
     vm_ascii_to_ucs2(wAutoFileName, (strlen(fAutoFileName) + 1) * 2, fAutoFileName);
     vm_wstrcat(wAutoFileName, fname);
     vm_wstrcpy(result, wAutoFileName);
-
 }
 
+/*****************************************************************************
+ * fromArrToDisplay: Renders wrapped lines with safe top/left bezel margins
+ *****************************************************************************/
 void fromArrToDisplay(void) {
+    VMINT curr_y = MARGIN_TOP;
+    VMINT line_h = get_line_height();
+    int i;
 
-    VMWCHAR s[MRE_STR_SIZE_MAX + 23];
-    VMINT g_mre_curr_y = 1;
-    int font_height = 16;
+    vm_font_set_font_size(g_font_mode == 1 ? VM_LARGE_FONT : VM_SMALL_FONT);
+    vm_graphic_fill_rect(buffer, MRE_SCREEN_START_X, MRE_SCREEN_START_Y, My_screen_width, My_screen_height, VM_COLOR_BLACK, VM_COLOR_BLACK);
 
-    //buffer = vm_graphic_get_layer_buffer(layer_hdl[0]);
+    for (i = 0; i < currentLineCount; i++) {
+        if (oneDisplay[i][0] != 0) {
+            vm_graphic_textout(buffer, MARGIN_LEFT, curr_y, oneDisplay[i], wstrlen(oneDisplay[i]), VM_COLOR_WHITE);
+        }
+        curr_y += line_h;
+    }
 
-    //vm_graphic_fill_rect(buffer, MRE_SCREEN_START_X, MRE_SCREEN_START_Y, My_screen_width, My_screen_height, VM_COLOR_BLACK, VM_COLOR_BLACK);
-    vm_graphic_fill_rect(buffer, MRE_SCREEN_START_X, MRE_SCREEN_START_Y, My_screen_width, My_screen_height, VM_COLOR_WHITE, VM_COLOR_WHITE);
-
-    vm_wstrcpy(s, (VMWSTR)&oneDisplay[0][0]);
-    vm_graphic_textout_by_baseline(buffer, 0, g_mre_curr_y, s, wstrlen(s), VM_COLOR_BLACK, 12);
-    //vm_graphic_textout_by_baseline(buffer, 0, g_mre_curr_y, s, wstrlen(s), VM_COLOR_WHITE, 12);
-
-    memset(s, 0, MRE_STR_SIZE_MAX);
-    vm_wstrcpy(s, (VMWSTR)&oneDisplay[1][0]);
-    g_mre_curr_y = g_mre_curr_y + font_height;
-    vm_graphic_textout_by_baseline(buffer, 0, g_mre_curr_y, s, wstrlen(s), VM_COLOR_BLACK, 12);
-    //vm_graphic_textout_by_baseline(buffer, 0, g_mre_curr_y, s, wstrlen(s), VM_COLOR_WHITE, 12);
-
-    memset(s, 0, MRE_STR_SIZE_MAX);
-    vm_wstrcpy(s, (VMWSTR)&oneDisplay[2][0]);
-    g_mre_curr_y = g_mre_curr_y + font_height;
-    vm_graphic_textout_by_baseline(buffer, 0, g_mre_curr_y, s, wstrlen(s), VM_COLOR_BLACK, 12);
-    //vm_graphic_textout_by_baseline(buffer, 0, g_mre_curr_y, s, wstrlen(s), VM_COLOR_WHITE, 12);
-
-    memset(s, 0, MRE_STR_SIZE_MAX);
-    vm_wstrcpy(s, (VMWSTR)&oneDisplay[3][0]);
-    g_mre_curr_y = g_mre_curr_y + font_height;
-    vm_graphic_textout_by_baseline(buffer, 0, g_mre_curr_y, s, wstrlen(s), VM_COLOR_BLACK, 12);
-    //vm_graphic_textout_by_baseline(buffer, 0, g_mre_curr_y, s, wstrlen(s), VM_COLOR_WHITE, 12);
-
-    memset(s, 0, MRE_STR_SIZE_MAX);
-    vm_wstrcpy(s, (VMWSTR)&oneDisplay[4][0]);
-    g_mre_curr_y = g_mre_curr_y + font_height;
-    vm_graphic_textout_by_baseline(buffer, 0, g_mre_curr_y, s, wstrlen(s), VM_COLOR_BLACK, 12);
-    //vm_graphic_textout_by_baseline(buffer, 0, g_mre_curr_y, s, wstrlen(s), VM_COLOR_WHITE, 12);
-
-    memset(s, 0, MRE_STR_SIZE_MAX);
-    vm_wstrcpy(s, (VMWSTR)&oneDisplay[5][0]);
-    g_mre_curr_y = g_mre_curr_y + font_height;
-    vm_graphic_textout_by_baseline(buffer, 0, g_mre_curr_y, s, wstrlen(s), VM_COLOR_BLACK, 12);
-    //vm_graphic_textout_by_baseline(buffer, 0, g_mre_curr_y, s, wstrlen(s), VM_COLOR_WHITE, 12);
-
-    memset(s, 0, MRE_STR_SIZE_MAX);
-    vm_wstrcpy(s, (VMWSTR)&oneDisplay[6][0]);
-    g_mre_curr_y = g_mre_curr_y + font_height;
-    vm_graphic_textout_by_baseline(buffer, 0, g_mre_curr_y, s, wstrlen(s), VM_COLOR_BLACK, 12);
-    //vm_graphic_textout_by_baseline(buffer, 0, g_mre_curr_y, s, wstrlen(s), VM_COLOR_WHITE, 12);
-
-    memset(s, 0, MRE_STR_SIZE_MAX);
-    vm_wstrcpy(s, (VMWSTR)&oneDisplay[7][0]);
-    g_mre_curr_y = g_mre_curr_y + font_height;
-    vm_graphic_textout_by_baseline(buffer, 0, g_mre_curr_y, s, wstrlen(s), VM_COLOR_BLACK, 12);
-    //vm_graphic_textout_by_baseline(buffer, 0, g_mre_curr_y, s, wstrlen(s), VM_COLOR_WHITE, 12);
-
-    memset(s, 0, MRE_STR_SIZE_MAX);
-    vm_wstrcpy(s, (VMWSTR)&oneDisplay[8][0]);
-    g_mre_curr_y = g_mre_curr_y + font_height;
-    vm_graphic_textout_by_baseline(buffer, 0, g_mre_curr_y, s, wstrlen(s), VM_COLOR_BLACK, 12);
-    //vm_graphic_textout_by_baseline(buffer, 0, g_mre_curr_y, s, wstrlen(s), VM_COLOR_WHITE, 12);
-
-    memset(s, 0, MRE_STR_SIZE_MAX);
-    vm_wstrcpy(s, (VMWSTR)&oneDisplay[9][0]);
-    g_mre_curr_y = g_mre_curr_y + font_height;
-    vm_graphic_textout_by_baseline(buffer, 0, g_mre_curr_y, s, wstrlen(s), VM_COLOR_BLACK, 12);
-    //vm_graphic_textout_by_baseline(buffer, 0, g_mre_curr_y, s, wstrlen(s), VM_COLOR_WHITE, 12);
-
-    memset(s, 0, MRE_STR_SIZE_MAX);
-    vm_wstrcpy(s, (VMWSTR)&oneDisplay[10][0]);
-    g_mre_curr_y = g_mre_curr_y + font_height;
-    vm_graphic_textout_by_baseline(buffer, 0, g_mre_curr_y, s, wstrlen(s), VM_COLOR_BLACK, 12);
-    //vm_graphic_textout_by_baseline(buffer, 0, g_mre_curr_y, s, wstrlen(s), VM_COLOR_WHITE, 12);
-
-    memset(s, 0, MRE_STR_SIZE_MAX);
-    vm_wstrcpy(s, (VMWSTR)&oneDisplay[11][0]);
-    g_mre_curr_y = g_mre_curr_y + font_height;
-    vm_graphic_textout_by_baseline(buffer, 0, g_mre_curr_y, s, wstrlen(s), VM_COLOR_BLACK, 12);
-    //vm_graphic_textout_by_baseline(buffer, 0, g_mre_curr_y, s, wstrlen(s), VM_COLOR_WHITE, 12);
-
-    memset(s, 0, MRE_STR_SIZE_MAX);
-    vm_wstrcpy(s, (VMWSTR)&oneDisplay[12][0]);
-    g_mre_curr_y = g_mre_curr_y + font_height;
-    vm_graphic_textout_by_baseline(buffer, 0, g_mre_curr_y, s, wstrlen(s), VM_COLOR_BLACK, 12);
-    //vm_graphic_textout_by_baseline(buffer, 0, g_mre_curr_y, s, wstrlen(s), VM_COLOR_WHITE, 12);
-
-    memset(s, 0, MRE_STR_SIZE_MAX);
-    vm_wstrcpy(s, (VMWSTR)&oneDisplay[13][0]);
-    g_mre_curr_y = g_mre_curr_y + font_height;
-    vm_graphic_textout_by_baseline(buffer, 0, g_mre_curr_y, s, wstrlen(s), VM_COLOR_BLACK, 12);
-    //vm_graphic_textout_by_baseline(buffer, 0, g_mre_curr_y, s, wstrlen(s), VM_COLOR_WHITE, 12);
-
-    memset(s, 0, MRE_STR_SIZE_MAX);
-    vm_wstrcpy(s, (VMWSTR)&oneDisplay[14][0]);
-    g_mre_curr_y = g_mre_curr_y + font_height;
-    vm_graphic_textout_by_baseline(buffer, 0, g_mre_curr_y, s, wstrlen(s), VM_COLOR_BLACK, 12);
-    //vm_graphic_textout_by_baseline(buffer, 0, g_mre_curr_y, s, wstrlen(s), VM_COLOR_WHITE, 12);
-
-    memset(s, 0, MRE_STR_SIZE_MAX);
-    vm_wstrcpy(s, (VMWSTR)&oneDisplay[15][0]);
-    g_mre_curr_y = g_mre_curr_y + font_height;
-    vm_graphic_textout_by_baseline(buffer, 0, g_mre_curr_y, s, wstrlen(s), VM_COLOR_BLACK, 12);
-    //vm_graphic_textout_by_baseline(buffer, 0, g_mre_curr_y, s, wstrlen(s), VM_COLOR_WHITE, 12);
-
-    memset(s, 0, MRE_STR_SIZE_MAX);
-    vm_wstrcpy(s, (VMWSTR)&oneDisplay[16][0]);
-    g_mre_curr_y = g_mre_curr_y + font_height;
-    vm_graphic_textout_by_baseline(buffer, 0, g_mre_curr_y, s, wstrlen(s), VM_COLOR_BLACK, 12);
-    //vm_graphic_textout_by_baseline(buffer, 0, g_mre_curr_y, s, wstrlen(s), VM_COLOR_WHITE, 12);
-
-    memset(s, 0, MRE_STR_SIZE_MAX);
-    vm_wstrcpy(s, (VMWSTR)&oneDisplay[17][0]);
-    g_mre_curr_y = g_mre_curr_y + font_height;
-    vm_graphic_textout_by_baseline(buffer, 0, g_mre_curr_y, s, wstrlen(s), VM_COLOR_BLACK, 12);
-    //vm_graphic_textout_by_baseline(buffer, 0, g_mre_curr_y, s, wstrlen(s), VM_COLOR_WHITE, 12);
-
-    memset(s, 0, MRE_STR_SIZE_MAX);
-    vm_wstrcpy(s, (VMWSTR)&oneDisplay[18][0]);
-    g_mre_curr_y = g_mre_curr_y + font_height;
-    vm_graphic_textout_by_baseline(buffer, 0, g_mre_curr_y, s, wstrlen(s), VM_COLOR_BLACK, 12);
-    //vm_graphic_textout_by_baseline(buffer, 0, g_mre_curr_y, s, wstrlen(s), VM_COLOR_WHITE, 12);
-
-    memset(s, 0, MRE_STR_SIZE_MAX);
-    vm_wstrcpy(s, (VMWSTR)&oneDisplay[19][0]);
-    g_mre_curr_y = g_mre_curr_y + font_height;
-    vm_graphic_textout_by_baseline(buffer, 0, g_mre_curr_y, s, wstrlen(s), VM_COLOR_BLACK, 12);
-    //vm_graphic_textout_by_baseline(buffer, 0, g_mre_curr_y, s, wstrlen(s), VM_COLOR_WHITE, 12);
+    /* Subtle bottom-right progress bar along the bottom edge */
+    if (endFlPosition > 0) {
+        VMINT bar_w = ((My_screen_width - MARGIN_LEFT - MARGIN_RIGHT) * dynamicPosition) / endFlPosition;
+        if (bar_w > 0) {
+            vm_graphic_fill_rect(buffer, MARGIN_LEFT, My_screen_height - 2, bar_w, 1, VM_COLOR_WHITE, VM_COLOR_WHITE);
+        }
+    }
 
     vm_graphic_flush_layer(layer_hdl, 1);
 }
 
+/*****************************************************************************
+ * draw_ucs2_text1
+ *****************************************************************************/
 void draw_ucs2_text1(void) {
-
     VMCHAR text3[100] = "Loading...";
     VMWCHAR text1[100];
-    int font_height = 16;
+    int font_height = get_line_height();
     int wstr_len;
     int x;
     int y;
 
-    vm_ascii_to_ucs2(text1, (strlen(text3) + 1) *2 , text3);
+    vm_ascii_to_ucs2(text1, (strlen(text3) + 1) * 2, text3);
     wstr_len = vm_graphic_get_string_width(text1);
     x = (My_screen_width - wstr_len) / 2;
     y = (My_screen_height / 2) - font_height;
 
-    //buffer = vm_graphic_get_layer_buffer(layer_hdl[0]);
-
-    vm_graphic_fill_rect(buffer, 0, 0, My_screen_width, My_screen_height, VM_COLOR_WHITE, VM_COLOR_WHITE);
-    //vm_graphic_fill_rect(buffer, 0, 0, My_screen_width, My_screen_height, VM_COLOR_BLACK, VM_COLOR_BLACK);
-
-    vm_graphic_textout(buffer, x, y, text1, vm_wstrlen(text1), VM_COLOR_BLACK);
-    //vm_graphic_textout(buffer, x, y, text1, vm_wstrlen(text1), VM_COLOR_WHITE);
-
+    vm_graphic_fill_rect(buffer, 0, 0, My_screen_width, My_screen_height, VM_COLOR_BLACK, VM_COLOR_BLACK);
+    vm_graphic_textout(buffer, x, y, text1, vm_wstrlen(text1), VM_COLOR_WHITE);
     vm_graphic_flush_layer(layer_hdl, 1);
 }
