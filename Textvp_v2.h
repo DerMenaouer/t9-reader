@@ -17,11 +17,15 @@
 #define MARGIN_LEFT                 (5)
 #define MARGIN_RIGHT                (7)
 #define MARGIN_TOP                  (6)
-#define MARGIN_BOTTOM               (6)
+#define MARGIN_BOTTOM               (20)
 #define LINE_GAP                    (2)
 #define MAX_DISPLAY_LINES           (24)
 #define MAX_LINE_CHARS              (80)
 #define MAX_PAGE_HISTORY            (2048)
+
+/* Multi-book LRU bookmark database ("TVP3", up to 100 books) */
+#define BOOKMARK_MAGIC              (0x54565033)
+#define MAX_BOOKMARKS               (100)
 
 /* included files */
 #include "vmio.h"
@@ -30,6 +34,19 @@
 #include <string.h>
 #include "vmchset.h"
 #include "stdint.h"
+
+typedef struct {
+    VMWCHAR  file_path[100];
+    VMINT    pageStartPos;
+    VMINT    pageCounter;
+    VMINT    font_mode;
+    VMINT    dark_mode;
+} BookmarkRecord;
+
+typedef struct {
+    VMUINT32 magic;
+    VMINT    count;
+} BookmarkHeader;
 
 /* ---------------------------------------------------------------------------
 - global variables
@@ -52,5 +69,8 @@ void fromArrToDisplay(void);
 void draw_ucs2_text1(void);
 VMINT get_line_height(void);
 VMINT get_lines_per_page(void);
+void save_bookmark(void);
+VMINT load_bookmark_for_path(VMWSTR target_path);
+VMINT load_latest_bookmark(void);
 
 #endif
