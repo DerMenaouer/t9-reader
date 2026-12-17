@@ -16,9 +16,9 @@ A lightweight, offline UTF-8 plain-text (.txt) book reader with an integrated St
 
 ## Screenshots
 
-| Reading View & Word Cursor | Offline Dictionary Popup |
-| :---: | :---: |
-| ![Reading View](screenshots/reading.png) | ![Dictionary Popup](screenshots/dictionary.png) |
+| Reading View, Word Cursor and Offline Dictionary Popup |
+| :---: |
+| ![Reading View](reading.png) |
 
 ## Screen Size & Target Platform
 - **Tested Devices:** Nokia 210, Nokia 6300 (MediaTek Series 30+ MRE devices)
