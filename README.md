@@ -1,8 +1,75 @@
-# t9-reader - Text viewer primitive v2
-Basic text viewer with acceleration to show text information from txt file for MRE platform (including Nokia S30+). Tested on Nokia 225 with display resolution 240x320. If exists automatically open "t9-readerW.txt" file (changing app name change default text file name) on storage card or phone memory.
-LEFT_SOFTKEY - open file, RIGHT_SOFTKEY - exit app, KEY_DOWN - next page, KEY_UP - limited up functionality (one page back), KEY_NUM1 - display current filename and current page number, KEY_NUM9 - go to End, KEY_NUM7 - go to Home, KEY_NUM8 - go forward  5 pages, KEY_NUM6 - go forward 10% pages.
-For using with Nokia mobile phone, app must be signed with IMSI (your SIM card) code.
-https://vxpatch.luxferre.top/
-Application file - "[t9-readerW.vxp](https://rdzdx.github.io/t9-reader/t9-readerW.vxp)", "[t9-readerB.vxp](https://rdzdx.github.io/t9-reader/t9-readerB.vxp)", "[t9-readerascii.vxp](https://rdzdx.github.io/t9-reader/t9-readerascii.vxp)"
-![alt text](https://rdzdx.github.io/t9-reader/picture.jpg)
-![alt text](https://rdzdx.github.io/t9-reader/picture1.jpg)
+# t9-reader
+
+A lightweight, offline UTF-8 plain-text (.txt) book reader with an integrated StarDict lookup engine, built in native C for MediaTek Series 30+ feature phones (tested on the **Nokia 210** and **Nokia 6300** Series 30+, MRE SDK V3.0.00).
+
+## Download
+- **Download [`t9-reader.vxp`](t9-reader.vxp)** — Copy directly to your microSD card (`E:\Apps\t9-reader.vxp`) and launch from your phone's file manager or Apps menu.
+
+## Top Features
+- **Full UTF-8 & Latin Extended Support:** Clean whole-word line wrapping with native rendering for accented characters, umlauts (`ä, ö, ü, ß`), and special punctuation.
+- **Offline StarDict Dictionary Lookup:** Highlight any word directly on the page and look up definitions offline (`E:\Dict\dict.idx` & `dict.dict`) with case-fallback, basic suffix stripping, and multi-entry definitions.
+- **Dark & Light Themes:** High-contrast OLED-friendly Dark Mode (default) and Light Mode toggled on the fly.
+- **Adjustable Font Size:** Instant switching between Normal (`VM_SMALL_FONT`) and Large (`VM_LARGE_FONT`) reading sizes.
+- **Multi-Book Bookmarking:** Automatically saves your exact byte offset, page number, font size, and theme across up to 100 books in `E:\textvp_pos.dat` and auto-resumes on launch.
+- **Fast T9 / Keypad Navigation:** Page history stack for exact backward turns, plus instant percentage and page jumps.
+
+## Screenshots
+
+| Reading View & Word Cursor | Offline Dictionary Popup |
+| :---: | :---: |
+| ![Reading View](screenshots/reading.png) | ![Dictionary Popup](screenshots/dictionary.png) |
+
+## Screen Size & Target Platform
+- **Tested Devices:** Nokia 210, Nokia 6300 (MediaTek Series 30+ MRE devices)
+- **Display Resolution:** `240 × 320` pixels (QVGA portrait)
+- **Runtime:** MRE SDK V3.0.00 (`t9-reader.vxp`)
+
+## SD Card Folder Structure
+
+Place the compiled `.vxp` app, your `.txt` books, and the dictionary files on your microSD card (`E:\`) as follows:
+
+```text
+E:\
+├── Apps\                  # Application files
+    └── t9-reader.vxp      # Compiled MRE application
+├── textvp_pos.dat         # Auto-generated bookmark database (up to 100 books )
+├── Books\                 # Your UTF-8 .txt books (or anywhere on E:\)
+│   └── book.txt
+└── Dict\                  # Offline StarDict dictionary files
+    ├── dict.idx           # Index file (sorted in raw UTF-8 byte / C strcmp order)
+    └── dict.dict          # Uncompressed StarDict definition data
+
+```
+## Keybinds
+
+### 1. Normal Reading Mode
+| Key | Action |
+| :--- | :--- |
+| **Up** / **Down** | Previous page / Next page |
+| **OK** or **0** | Enter **Word Select Mode** (to look up a word on the page) |
+| **Left Softkey** or **3** | Open file browser (`.txt` picker) |
+| **`*` (Star)** | Toggle font size (**Normal** / **Large**) |
+| **`#` (Pound)** | Toggle theme (**Dark** / **Light**) |
+| **1** | Show book path, page count, reading percentage, font, and theme info |
+| **4** / **6** | Jump backward / forward **~10%** |
+| **5** | Jump forward **~5 pages** |
+| **7** / **9** | Jump to **start** / **end** of file |
+| **Right Softkey** | Save bookmark and exit |
+
+### 2. Word Select Mode
+| Key | Action |
+| :--- | :--- |
+| **Left** or **4** | Previous word |
+| **Right** or **6** | Next word |
+| **Up** or **2** | Jump cursor up (~4 words) |
+| **Down** or **8** | Jump cursor down (~4 words) |
+| **OK** or **5** | Look up highlighted word |
+| **0** or **Right Softkey** | Exit back to reading mode |
+
+### 3. Dictionary Popup Mode
+| Key | Action |
+| :--- | :--- |
+| **Up** or **2** | Scroll definition up |
+| **Down** or **8** | Scroll definition down |
+| **OK**, **5**, **Left**, or **4** | Back to word cursor |
+| **0** or **Right Softkey** | Exit back to reading mode |
