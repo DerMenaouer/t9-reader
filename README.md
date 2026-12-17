@@ -3,7 +3,8 @@
 A lightweight, offline UTF-8 plain-text (.txt) book reader with an integrated StarDict lookup engine, built in native C for MediaTek Series 30+ feature phones (tested on the **Nokia 210** and **Nokia 6300** Series 30+, MRE SDK V3.0.00).
 
 ## Download
-- **Download [`t9-reader.vxp`](t9-reader.vxp)** — Copy directly to your microSD card (`E:\Apps\t9-reader.vxp`) and launch from your phone's file manager or Apps menu.
+- **Download [`t9-reader.vxp`](t9-reader.vxp)** — Before running it on a Series 30+ phone, sign the `.vxp` with your SIM card's IMSI number (get with SIM Card Info android App) using [vxpatch](https://vxpatch.luxferre.top/), then copy it directly to your microSD card (`E:\Apps\t9-reader.vxp`) and launch from your phone's file manager or Apps menu.
+
 
 ## Top Features
 - **Full UTF-8 & Latin Extended Support:** Clean whole-word line wrapping with native rendering for accented characters, umlauts (`ä, ö, ü, ß`), and special punctuation.
