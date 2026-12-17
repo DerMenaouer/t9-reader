@@ -2,7 +2,7 @@ REM custom_prebuild.bat
 REM this is for call the ResEditor.exe to save the project resource, to generate ResID.h
 REM  for avoid ResID.h is modified after build, this will effect debug
 
-"C:\Program Files\MRE SDK V3.0.00\tools\ResEditor\CmdShell.exe" SAVE "D:\MyGitHub\Textvp_v2\Textvp_v2.vcproj"
+"C:\Program Files\MRE SDK V3.0.00\tools\ResEditor\CmdShell.exe" SAVE "D:\MyGitHub\t9-reader\t9-reader.vcproj"
 if %errorlevel% == 0 (
  echo prebuild OK.
  exit 0

@@ -1,7 +1,7 @@
-"C:\Program Files\MRE SDK V3.0.00\tools\DllPackage.exe" "D:\MyGitHub\Textvp_v2\Textvp_v2.vcproj"
+"C:\Program Files\MRE SDK V3.0.00\tools\DllPackage.exe" "D:\MyGitHub\t9-reader\t9-reader.vcproj"
 if %errorlevel% == 0 (
  echo postbuild OK.
-  copy Textvp_v2.vpp ..\..\..\MoDIS_VC9\WIN32FS\DRIVE_E\Textvp_v2.vpp /y
+  copy t9-reader.vpp ..\..\..\MoDIS_VC9\WIN32FS\DRIVE_E\t9-reader.vpp /y
 exit 0
 )else (
 echo postbuild error

@@ -1,4 +1,4 @@
-#include "Textvp_v2.h"
+#include "t9-reader.h"
 
 #ifndef MRE_SCREEN_START_X
 #define MRE_SCREEN_START_X 0
@@ -7,7 +7,7 @@
 #define MRE_SCREEN_START_Y 0
 #endif
 
-/* Forward declarations for Textvp_v2.c */
+/* Forward declarations for t9-reader.c */
 void handle_sysevt(VMINT message, VMINT param);
 void handle_keyevt(VMINT event, VMINT keycode);
 VMINT file(VMWCHAR *FILE_PATH, VMINT wlen);

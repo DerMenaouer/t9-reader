@@ -31,9 +31,9 @@
     <idleshortcut>unchecked</idleshortcut>
   </targetconfig>
   <namelist>
-    <english>Textvp_v2</english>
-    <chinese>Textvp_v2</chinese>
-    <cht>Textvp_v2</cht>
+    <english>t9-reader</english>
+    <chinese>t9-reader</chinese>
+    <cht>t9-reader</cht>
   </namelist>
   <operationinfo>
     <content>content</content>

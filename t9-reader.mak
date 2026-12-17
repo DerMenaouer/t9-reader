@@ -1,4 +1,4 @@
-#makefile - Textvp_v2
+#makefile - t9-reader
 
 CC=armcc
 CXX=armcpp
@@ -13,7 +13,7 @@ LDFLAGS+=
 
 LIBS+=-lodbc32 -lodbccp32 -lmrewin32 -lmsimg32
 
-TARGET=Textvp_v2
+TARGET=t9-reader
 
 .PHONY: all
 all: $(TARGET)
@@ -35,19 +35,19 @@ all: $(TARGET)
 
 SOURCE_FILES= \
 
-	Textvp_v2.c \
+	t9-reader.c \
 
-	Textvp_v2.def
+	t9-reader.def
 
 HEADER_FILES= \
 
 	./mre_def.h \
 
-	Textvp_v2.h
+	t9-reader.h
 
 RESOURCE_FILES= \
 
-	./res/Textvp_v2.res.xml
+	./res/t9-reader.res.xml
 
 SRCS=$(SOURCE_FILES) $(HEADER_FILES) $(RESOURCE_FILES) 
 

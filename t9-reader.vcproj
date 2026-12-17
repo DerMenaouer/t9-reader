@@ -2,9 +2,9 @@
 <VisualStudioProject
 	ProjectType="Visual C++"
 	Version="9,00"
-	Name="Textvp_v2"
+	Name="t9-reader"
 	ProjectGUID="{2F4F6905-61A3-4997-8214-0A7034809161}"
-	RootNamespace="Textvp_v2"
+	RootNamespace="t9-reader"
 	Keyword="MFCProj"
 	TargetFrameworkVersion="0"
 	>
@@ -45,7 +45,7 @@
 				MkTypLibCompatible="true"
 				SuppressStartupBanner="true"
 				TargetEnvironment="1"
-				TypeLibraryName=".\Debug/Textvp_v2.tlb"
+				TypeLibraryName=".\Debug/t9-reader.tlb"
 				HeaderFileName=""
 			/>
 			<Tool
@@ -57,7 +57,7 @@
 				BasicRuntimeChecks="3"
 				RuntimeLibrary="3"
 				RuntimeTypeInfo="true"
-				PrecompiledHeaderFile=".\Debug/Textvp_v2.pch"
+				PrecompiledHeaderFile=".\Debug/t9-reader.pch"
 				AssemblerListingLocation=".\Debug/"
 				ObjectFile=".\Debug/"
 				ProgramDataBaseFileName=".\Debug/"
@@ -81,17 +81,17 @@
 			<Tool
 				Name="VCLinkerTool"
 				AdditionalDependencies="odbc32.lib odbccp32.lib mrewin32.lib msimg32.lib"
-				OutputFile=".\Debug/Textvp_v2.dll"
+				OutputFile=".\Debug/t9-reader.dll"
 				LinkIncremental="2"
 				SuppressStartupBanner="true"
 				IgnoreDefaultLibraryNames="libcd.lib"
-				ModuleDefinitionFile=".\Textvp_v2.def"
+				ModuleDefinitionFile=".\t9-reader.def"
 				GenerateDebugInformation="true"
-				ProgramDatabaseFile=".\Debug/Textvp_v2.pdb"
+				ProgramDatabaseFile=".\Debug/t9-reader.pdb"
 				SubSystem="2"
 				RandomizedBaseAddress="1"
 				DataExecutionPrevention="0"
-				ImportLibrary=".\Debug/Textvp_v2.lib"
+				ImportLibrary=".\Debug/t9-reader.lib"
 				TargetMachine="1"
 			/>
 			<Tool
@@ -106,7 +106,7 @@
 			<Tool
 				Name="VCBscMakeTool"
 				SuppressStartupBanner="true"
-				OutputFile=".\Debug/Textvp_v2.bsc"
+				OutputFile=".\Debug/t9-reader.bsc"
 			/>
 			<Tool
 				Name="VCFxCopTool"
@@ -148,7 +148,7 @@
 				MkTypLibCompatible="true"
 				SuppressStartupBanner="true"
 				TargetEnvironment="1"
-				TypeLibraryName=".\Release/Textvp_v2.tlb"
+				TypeLibraryName=".\Release/t9-reader.tlb"
 				HeaderFileName=""
 			/>
 			<Tool
@@ -159,7 +159,7 @@
 				StringPooling="true"
 				RuntimeLibrary="2"
 				EnableFunctionLevelLinking="true"
-				PrecompiledHeaderFile=".\Release/Textvp_v2.pch"
+				PrecompiledHeaderFile=".\Release/t9-reader.pch"
 				AssemblerListingLocation=".\Release/"
 				ObjectFile=".\Release/"
 				ProgramDataBaseFileName=".\Release/"
@@ -179,15 +179,15 @@
 			/>
 			<Tool
 				Name="VCLinkerTool"
-				OutputFile=".\Release/Textvp_v2.dll"
+				OutputFile=".\Release/t9-reader.dll"
 				LinkIncremental="1"
 				SuppressStartupBanner="true"
-				ModuleDefinitionFile=".\Textvp_v2.def"
-				ProgramDatabaseFile=".\Release/Textvp_v2.pdb"
+				ModuleDefinitionFile=".\t9-reader.def"
+				ProgramDatabaseFile=".\Release/t9-reader.pdb"
 				SubSystem="2"
 				RandomizedBaseAddress="1"
 				DataExecutionPrevention="0"
-				ImportLibrary=".\Release/Textvp_v2.lib"
+				ImportLibrary=".\Release/t9-reader.lib"
 				TargetMachine="1"
 			/>
 			<Tool
@@ -202,7 +202,7 @@
 			<Tool
 				Name="VCBscMakeTool"
 				SuppressStartupBanner="true"
-				OutputFile=".\Release/Textvp_v2.bsc"
+				OutputFile=".\Release/t9-reader.bsc"
 			/>
 			<Tool
 				Name="VCFxCopTool"
@@ -223,11 +223,11 @@
 			Filter="cpp;c;cxx;rc;def;r;odl;idl;hpj;bat"
 			>
 			<File
-				RelativePath="Textvp_v2.c"
+				RelativePath="t9-reader.c"
 				>
 			</File>
 			<File
-				RelativePath="Textvp_v2.def"
+				RelativePath="t9-reader.def"
 				>
 			</File>
 		</Filter>
@@ -240,7 +240,7 @@
 				>
 			</File>
 			<File
-				RelativePath="Textvp_v2.h"
+				RelativePath="t9-reader.h"
 				>
 			</File>
 		</Filter>
@@ -249,7 +249,7 @@
 			Filter="ico;cur;bmp;dlg;rc2;rct;bin;rgs;gif;jpg;jpeg;jpe"
 			>
 			<File
-				RelativePath=".\res\Textvp_v2.res.xml"
+				RelativePath=".\res\t9-reader.res.xml"
 				>
 			</File>
 		</Filter>

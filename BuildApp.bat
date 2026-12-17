@@ -7,20 +7,20 @@ set "SDK_DIR=C:\Program Files (x86)\MRE SDK V3.0.00"
 set "GCC_BIN=C:\Program Files (x86)\Arm GNU Toolchain arm-none-eabi\11.2 2022.02\bin\arm-none-eabi-gcc.exe"
 
 REM Precheck the Resource
-"%SDK_DIR%\tools\ResEditor\CmdShell.exe" save "%PROJ_DIR%\Textvp_v2.vcproj"
+"%SDK_DIR%\tools\ResEditor\CmdShell.exe" save "%PROJ_DIR%\t9-reader.vcproj"
 
 REM Compile gccmain.c
 "%GCC_BIN%" -c -fpic -mcpu=arm7tdmi-s -fvisibility=hidden -mthumb -mlittle-endian -Os -D__MRE_COMPILER_GCC__ -fno-exceptions -fno-non-call-exceptions -o "%PROJ_DIR%\arm\gccmain.o" -c "%SDK_DIR%\lib\MRE30\src\gccmain.c" -D _MINIGUI_LIB_ -D _USE_MINIGUIENTRY -D _NOUNIX_ -D _FOR_WNC -D __MRE_SDK__ -D __MRE_VENUS_NORMAL__ -D __MMI_MAINLCD_240X320__ -I "%SDK_DIR%\include" -I "%SDK_DIR%\include\service" -I "%PROJ_DIR%\ResID" -I "%PROJ_DIR%"
 
-REM Compile Textvp_v2.c
-"%GCC_BIN%" -c -fpic -mcpu=arm7tdmi-s -fvisibility=hidden -mthumb -mlittle-endian -Os -D__MRE_COMPILER_GCC__ -fno-exceptions -fno-non-call-exceptions -o "%PROJ_DIR%\arm\Textvp_v2.o" -c "%PROJ_DIR%\Textvp_v2.c" -D _MINIGUI_LIB_ -D _USE_MINIGUIENTRY -D _NOUNIX_ -D _FOR_WNC -D __MRE_SDK__ -D __MRE_VENUS_NORMAL__ -D __MMI_MAINLCD_240X320__ -I "%SDK_DIR%\include" -I "%SDK_DIR%\include\service" -I "%PROJ_DIR%\ResID" -I "%PROJ_DIR%"
+REM Compile t9-reader.c
+"%GCC_BIN%" -c -fpic -mcpu=arm7tdmi-s -fvisibility=hidden -mthumb -mlittle-endian -Os -D__MRE_COMPILER_GCC__ -fno-exceptions -fno-non-call-exceptions -o "%PROJ_DIR%\arm\t9-reader.o" -c "%PROJ_DIR%\t9-reader.c" -D _MINIGUI_LIB_ -D _USE_MINIGUIENTRY -D _NOUNIX_ -D _FOR_WNC -D __MRE_SDK__ -D __MRE_VENUS_NORMAL__ -D __MMI_MAINLCD_240X320__ -I "%SDK_DIR%\include" -I "%SDK_DIR%\include\service" -I "%PROJ_DIR%\ResID" -I "%PROJ_DIR%"
 
 REM Link app (keep MRE PIC symbols intact)
-"%GCC_BIN%" -o "%PROJ_DIR%\Textvp_v2.axf" "%PROJ_DIR%\arm\gccmain.o" "%PROJ_DIR%\arm\Textvp_v2.o" -nostartfiles --specs=nosys.specs -fpic -pie -T "%SDK_DIR%\lib\MRE30\armgcc\scat.ld" "%SDK_DIR%\lib\MRE30\armgcc\percommon.a" "%SDK_DIR%\lib\MRE30\armgcc\perfile.a" "%SDK_DIR%\lib\MRE30\armgcc\persysfile.a" "%SDK_DIR%\lib\MRE30\armgcc\persysstorage.a"
+"%GCC_BIN%" -o "%PROJ_DIR%\t9-reader.axf" "%PROJ_DIR%\arm\gccmain.o" "%PROJ_DIR%\arm\t9-reader.o" -nostartfiles --specs=nosys.specs -fpic -pie -T "%SDK_DIR%\lib\MRE30\armgcc\scat.ld" "%SDK_DIR%\lib\MRE30\armgcc\percommon.a" "%SDK_DIR%\lib\MRE30\armgcc\perfile.a" "%SDK_DIR%\lib\MRE30\armgcc\persysfile.a" "%SDK_DIR%\lib\MRE30\armgcc\persysstorage.a"
 
 REM Pack resource to app
-"%SDK_DIR%\tools\ResEditor\CmdShell.exe" pack -silent -resolution 240x320 -o "%PROJ_DIR%\Textvp_v2.pkd" -e AXF "%PROJ_DIR%\Textvp_v2.vcproj" "%PROJ_DIR%\Textvp_v2.axf"
+"%SDK_DIR%\tools\ResEditor\CmdShell.exe" pack -silent -resolution 240x320 -o "%PROJ_DIR%\t9-reader.pkd" -e AXF "%PROJ_DIR%\t9-reader.vcproj" "%PROJ_DIR%\t9-reader.axf"
 
 REM Add tag information and produce final .vxp
-"%SDK_DIR%\tools\PackDigist.exe" "%PROJ_DIR%\Textvp_v2.vcproj" "Textvp_v2B" "0.2.0" "RDZDX-Fork" "0" "NotSupportBg" "Not Support rotate" "Textvp_v2B" "Textvp_v2B" "Textvp_v2B" "9246012102087182" "content" " File SysFile SysStorage" "vxp" "GCC" "PKD" "UnCompress" "NoVPI" "Adaptable" "15728960" "UnSysMemAble" "    " "-1" "UNPUSH" "-1" "" "UnAutoStart" "UnTransferImg" "NoIdleShortcut" "%PROJ_DIR%\arm" "%PROJ_DIR%\build.log"
+"%SDK_DIR%\tools\PackDigist.exe" "%PROJ_DIR%\t9-reader.vcproj" "t9-readerB" "0.2.0" "RDZDX-Fork" "0" "NotSupportBg" "Not Support rotate" "t9-readerB" "t9-readerB" "t9-readerB" "9246012102087182" "content" " File SysFile SysStorage" "vxp" "GCC" "PKD" "UnCompress" "NoVPI" "Adaptable" "15728960" "UnSysMemAble" "    " "-1" "UNPUSH" "-1" "" "UnAutoStart" "UnTransferImg" "NoIdleShortcut" "%PROJ_DIR%\arm" "%PROJ_DIR%\build.log"
 pause

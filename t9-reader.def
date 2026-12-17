@@ -1,0 +1,7 @@
+; t9-reader.def : Declares the module parameters for the DLL.
+
+LIBRARY      "t9-reader"
+DESCRIPTION  't9-reader Windows Dynamic Link Library'
+
+EXPORTS
+    vm_entry @1
