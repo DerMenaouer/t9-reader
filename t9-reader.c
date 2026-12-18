@@ -7,6 +7,19 @@
 #define MRE_SCREEN_START_Y 0
 #endif
 
+#define RGB565(r, g, b) ((VMUINT16)((((r) & 0xF8) << 8) | (((g) & 0xFC) << 3) | (((b) & 0xF8) >> 3)))
+
+/* Theme states: 0 = Light, 1 = Dark, 2 = Night (Warm Dim Amber) */
+enum {
+    THEME_LIGHT = 0,
+    THEME_DARK  = 1,
+    THEME_NIGHT = 2
+};
+
+/* Warm low-blue amber text for night reading (cuts harsh white/blue glare) */
+#define NIGHT_BG_COLOR  RGB565(0, 0, 0)
+#define NIGHT_FG_COLOR  RGB565(136, 88, 24)
+
 /* Forward declarations for t9-reader.c */
 void handle_sysevt(VMINT message, VMINT param);
 void handle_keyevt(VMINT event, VMINT keycode);
@@ -41,8 +54,8 @@ int pageHistoryCount = 0;
 /* Font state: 0 = Normal (VM_SMALL_FONT), 1 = Large (VM_LARGE_FONT) */
 int g_font_mode = 0;
 
-/* Theme state: 1 = Dark Mode (default), 0 = Light Mode */
-int g_dark_mode = 1;
+/* Theme state: 0 = Light, 1 = Dark (default), 2 = Night */
+int g_dark_mode = THEME_DARK;
 
 /* Counts page turns since last disk save */
 int g_unsaved_turns = 0;
@@ -115,11 +128,15 @@ static VMFILE g_f_dat = -1;
 - Core UI, Font, Charset & RTL Helpers (DRY primitives)
  *****************************************************************************/
 static VMUINT16 get_bg_color(void) {
-    return g_dark_mode ? VM_COLOR_BLACK : VM_COLOR_WHITE;
+    if (g_dark_mode == THEME_LIGHT) return VM_COLOR_WHITE;
+    if (g_dark_mode == THEME_NIGHT) return NIGHT_BG_COLOR;
+    return VM_COLOR_BLACK;
 }
 
 static VMUINT16 get_fg_color(void) {
-    return g_dark_mode ? VM_COLOR_WHITE : VM_COLOR_BLACK;
+    if (g_dark_mode == THEME_LIGHT) return VM_COLOR_BLACK;
+    if (g_dark_mode == THEME_NIGHT) return NIGHT_FG_COLOR;
+    return VM_COLOR_WHITE;
 }
 
 static void apply_reader_font(void) {
@@ -247,7 +264,8 @@ static VMINT apply_bookmark_record(const BookmarkRecord *rec) {
     dynamicPosition = pageStartPos;
     pageCounter = (rec->pageCounter >= 1) ? rec->pageCounter : 1;
     g_font_mode = (rec->font_mode == 1) ? 1 : 0;
-    g_dark_mode = (rec->dark_mode == 0) ? 0 : 1;
+    g_dark_mode = (rec->dark_mode >= THEME_LIGHT && rec->dark_mode <= THEME_NIGHT)
+                  ? rec->dark_mode : THEME_DARK;
     pageHistoryCount = 0;
     lapu_kiekis = 0;
     simbl_kiek_pirm_lape = 0;
@@ -1083,7 +1101,7 @@ void vm_main(void) {
     vm_reg_sysevt_callback(handle_sysevt);
     vm_reg_keyboard_callback(handle_keyevt);
     g_font_mode = 0;
-    g_dark_mode = 1;
+    g_dark_mode = THEME_DARK;
     g_dict_mode = DICT_MODE_READ;
     checkFileExist();
     apply_reader_font();
@@ -1156,6 +1174,7 @@ static void exit_dict_to_reader(void) {
 static void show_info_overlay(void) {
     VMCHAR buf_a[101];
     VMWCHAR buf_w[101];
+    const char *tname;
     int percentData = 0;
 
     if (lapu_kiekis < 1) {
@@ -1186,7 +1205,9 @@ static void show_info_overlay(void) {
     vm_ascii_to_ucs2(buf_w, (strlen(buf_a) + 1) * 2, buf_a);
     vertical_scrolling_ucs2_text(buf_w);
 
-    sprintf(buf_a, "Theme (#): %s", g_dark_mode ? "Dark" : "Light");
+    tname = (g_dark_mode == THEME_NIGHT) ? "Night" :
+            (g_dark_mode == THEME_DARK)  ? "Dark"  : "Light";
+    sprintf(buf_a, "Theme (#): %s", tname);
     vm_ascii_to_ucs2(buf_w, (strlen(buf_a) + 1) * 2, buf_a);
     vertical_scrolling_ucs2_text(buf_w);
 
@@ -1310,7 +1331,7 @@ void handle_keyevt(VMINT event, VMINT keycode) {
     }
 
     if (keycode == VM_KEY_POUND) {
-        g_dark_mode = !g_dark_mode;
+        g_dark_mode = (g_dark_mode + 1) % 3;
         fromArrToDisplay();
         save_bookmark();
         return;
