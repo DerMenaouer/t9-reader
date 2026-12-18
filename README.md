@@ -64,13 +64,22 @@ E:\
 | **Right** or **6** | Next word |
 | **Up** or **2** | Jump cursor up (~4 words) |
 | **Down** or **8** | Jump cursor down (~4 words) |
-| **OK** or **5** | Look up highlighted word |
+| **OK** or **5** | Look up highlighted word (opens **Candidate List** if multiple matches exist, or **Dictionary Popup** directly for a single match) |
 | **0** or **Right Softkey** | Exit back to reading mode |
 
-### 3. Dictionary Popup Mode
+### 3. Dictionary List Mode *(when multiple matches are found)*
+| Key | Action |
+| :--- | :--- |
+| **Up** or **2** | Previous candidate |
+| **Down** or **8** | Next candidate |
+| **OK**, **5**, **Right**, or **6** | Open definition for the selected candidate |
+| **Left** or **4** | Back to **Word Select Mode** |
+| **0** or **Right Softkey** | Exit back to reading mode |
+
+### 4. Dictionary Popup Mode
 | Key | Action |
 | :--- | :--- |
 | **Up** or **2** | Scroll definition up |
 | **Down** or **8** | Scroll definition down |
-| **OK**, **5**, **Left**, or **4** | Back to word cursor |
+| **OK**, **5**, **Left**, or **4** | Back to **Candidate List** (if multiple matches) or **Word Select Mode** |
 | **0** or **Right Softkey** | Exit back to reading mode |
