@@ -97,6 +97,24 @@ static VMUINT16 get_fg_color(void) {
 }
 
 /*****************************************************************************
+- Helpers: Arabic Right-to-Left (RTL) line detection
+ *****************************************************************************/
+static int is_arabic_char(VMWCHAR ch) {
+    return (ch >= 0x0600 && ch <= 0x06FF) ||
+           (ch >= 0x0750 && ch <= 0x077F) ||
+           (ch >= 0xFB50 && ch <= 0xFDFF) ||
+           (ch >= 0xFE70 && ch <= 0xFEFF);
+}
+
+static int line_has_arabic(const VMWCHAR *s) {
+    int i;
+    for (i = 0; s[i] != 0; i++) {
+        if (is_arabic_char(s[i])) return 1;
+    }
+    return 0;
+}
+
+/*****************************************************************************
 - Helper: Build full path for bookmark database (e.g., E:\textvp_pos.dat)
  *****************************************************************************/
 static void get_bookmark_path(VMWSTR out_path) {
@@ -786,7 +804,14 @@ static void draw_dict_popup(void) {
 
     for (i = g_dict_scroll; i < g_dict_line_count && (y + line_h) <= bot_y; i++) {
         if (g_dict_lines[i][0] != 0) {
-            vm_graphic_textout(buffer, MARGIN_LEFT, y, g_dict_lines[i], wstrlen(g_dict_lines[i]), fg);
+            if (line_has_arabic(g_dict_lines[i])) {
+                VMINT line_w = vm_graphic_get_string_width(g_dict_lines[i]);
+                VMINT rx = My_screen_width - MARGIN_RIGHT - line_w;
+                if (rx < MARGIN_LEFT) rx = MARGIN_LEFT;
+                vm_graphic_textout(buffer, rx, y, g_dict_lines[i], wstrlen(g_dict_lines[i]), fg);
+            } else {
+                vm_graphic_textout(buffer, MARGIN_LEFT, y, g_dict_lines[i], wstrlen(g_dict_lines[i]), fg);
+            }
         }
         y += line_h;
     }
@@ -1537,7 +1562,14 @@ void fromArrToDisplay(void) {
 
     for (i = 0; i < currentLineCount; i++) {
         if (oneDisplay[i][0] != 0) {
-            vm_graphic_textout(buffer, MARGIN_LEFT, curr_y, oneDisplay[i], wstrlen(oneDisplay[i]), fg);
+            if (line_has_arabic(oneDisplay[i])) {
+                VMINT line_w = vm_graphic_get_string_width(oneDisplay[i]);
+                VMINT rx = My_screen_width - MARGIN_RIGHT - line_w;
+                if (rx < MARGIN_LEFT) rx = MARGIN_LEFT;
+                vm_graphic_textout(buffer, rx, curr_y, oneDisplay[i], wstrlen(oneDisplay[i]), fg);
+            } else {
+                vm_graphic_textout(buffer, MARGIN_LEFT, curr_y, oneDisplay[i], wstrlen(oneDisplay[i]), fg);
+            }
         }
         curr_y += line_h;
     }
