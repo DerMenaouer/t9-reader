@@ -9,7 +9,7 @@ A lightweight, offline UTF-8 plain-text (.txt) book reader with an integrated St
 ## Top Features
 - **Full UTF-8 & Latin Extended Support:** Clean whole-word line wrapping with native rendering for accented characters, umlauts (`ä, ö, ü, ß`), and special punctuation.
 - **Offline StarDict Dictionary Lookup:** Highlight any word directly on the page and look up definitions offline (`E:\Dict\dict.idx` & `dict.dict`) with case-fallback, basic suffix stripping, and multi-entry definitions.
-- **Dark & Light Themes:** High-contrast OLED-friendly Dark Mode (default) and Light Mode toggled on the fly.
+- **Dark, Night & Light Themes**: High-contrast Dark Mode (default), warm low-blue **Night Mode** (dim amber on pure black for eye comfort in the dark), and Light Mode cycled on the fly.
 - **Adjustable Font Size:** Instant switching between Normal (`VM_SMALL_FONT`) and Large (`VM_LARGE_FONT`) reading sizes.
 - **Multi-Book Bookmarking:** Automatically saves your exact byte offset, page number, font size, and theme across up to 100 books in `E:\textvp_pos.dat` and auto-resumes on launch.
 - **Fast T9 / Keypad Navigation:** Page history stack for exact backward turns, plus instant percentage and page jumps.
@@ -50,7 +50,7 @@ E:\
 | **OK** or **0** | Enter **Word Select Mode** (to look up a word on the page) |
 | **Left Softkey** or **3** | Open file browser (`.txt` picker) |
 | **`*` (Star)** | Toggle font size (**Normal** / **Large**) |
-| **`#` (Pound)** | Toggle theme (**Dark** / **Light**) |
+| **`#` (Pound)** | Cycle theme (**Dark** / **Night** / **Light**) |
 | **1** | Show book path, page count, reading percentage, font, and theme info |
 | **4** / **6** | Jump backward / forward **~10%** |
 | **5** | Jump forward **~5 pages** |
