@@ -19,6 +19,7 @@ void create_app_txt_filename(VMWSTR text);
 void create_auto_full_path_name(VMWSTR result, VMWSTR fname);
 void fromArrToDisplay(void);
 void draw_ucs2_text1(void);
+VMINT get_line_height(void);
 
 VMWCHAR file_pathw[100];
 VMUINT8 *buffer;
@@ -33,7 +34,7 @@ int lapu_kiekis = 0;
 int simbl_kiek_pirm_lape = 0;
 int plusPage = 0;
 
-/* Page history stack so Up-arrow always lands on the exact previous page */
+/* Page history stack so Up-arrow lands on the exact previous page */
 int pageHistory[MAX_PAGE_HISTORY];
 int pageHistoryCount = 0;
 
@@ -61,7 +62,11 @@ int My_screen_height = 0;
 #define MAX_SCREEN_WORDS    180
 #define DICT_RAW_MAX        3072
 #define DICT_MAX_LINES      120
-#define NUM_IDX_ANCHORS     256
+#define MAX_CANDIDATES      10
+#define MAX_CAND_DEFS       6
+#define BOOKMARK_FILE       "t9-reader.dat"
+#define BOOKMARK_TMP        "t9-reader.tmp"
+#define LEGACY_BM_FILE      "textvp_pos.dat"
 
 typedef struct {
     int row;
@@ -71,22 +76,43 @@ typedef struct {
     int w;
 } ScreenWord;
 
-/* 0 = Reading, 1 = Word Select, 2 = Dictionary Popup */
-static int g_dict_mode = 0;
+typedef struct {
+    char word[48];
+    VMWCHAR wword[48];
+    VMUINT32 offs[MAX_CAND_DEFS];
+    VMUINT32 lens[MAX_CAND_DEFS];
+    int def_count;
+} DictCandidate;
+
+enum {
+    DICT_MODE_READ = 0,
+    DICT_MODE_SELECT = 1,
+    DICT_MODE_POPUP = 2,
+    DICT_MODE_CANDIDATES = 3
+};
+
+static int g_dict_mode = DICT_MODE_READ;
 static ScreenWord g_scr_words[MAX_SCREEN_WORDS];
 static int g_scr_word_count = 0;
 static int g_scr_word_sel = 0;
+
+static DictCandidate g_cands[MAX_CANDIDATES];
+static int g_cand_count = 0;
+static int g_cand_sel = 0;
+static int g_cand_scroll = 0;
 
 static VMWCHAR g_dict_title[64];
 static VMWCHAR g_dict_lines[DICT_MAX_LINES][MAX_LINE_CHARS];
 static int g_dict_line_count = 0;
 static int g_dict_scroll = 0;
 
-static VMINT g_idx_anchors[NUM_IDX_ANCHORS];
-static VMINT g_idx_anchor_size = -1;
+/* Cached open file handles for repeated dictionary lookups */
+static VMFILE g_f_idx = -1;
+static VMUINT g_idx_sz = 0;
+static VMFILE g_f_dat = -1;
 
 /*****************************************************************************
-- Helper: Active background & foreground colors based on g_dark_mode
+- Core UI, Font, Charset & RTL Helpers (DRY primitives)
  *****************************************************************************/
 static VMUINT16 get_bg_color(void) {
     return g_dark_mode ? VM_COLOR_BLACK : VM_COLOR_WHITE;
@@ -96,9 +122,15 @@ static VMUINT16 get_fg_color(void) {
     return g_dark_mode ? VM_COLOR_WHITE : VM_COLOR_BLACK;
 }
 
-/*****************************************************************************
-- Helpers: Arabic Right-to-Left (RTL) line detection
- *****************************************************************************/
+static void apply_reader_font(void) {
+    vm_font_set_font_size(g_font_mode == 1 ? VM_LARGE_FONT : VM_SMALL_FONT);
+}
+
+static void utf8_to_ucs2_buf(const char *utf8, VMWCHAR *out, int out_bytes) {
+    memset(out, 0, out_bytes);
+    vm_chset_convert(VM_CHSET_UTF8, VM_CHSET_UCS2, (VMCHAR *)utf8, (VMCHAR *)out, out_bytes - 2);
+}
+
 static int is_arabic_char(VMWCHAR ch) {
     return (ch >= 0x0600 && ch <= 0x06FF) ||
            (ch >= 0x0750 && ch <= 0x077F) ||
@@ -109,23 +141,85 @@ static int is_arabic_char(VMWCHAR ch) {
 static int line_has_arabic(const VMWCHAR *s) {
     int i;
     for (i = 0; s[i] != 0; i++) {
-        if (is_arabic_char(s[i])) return 1;
+        if (is_arabic_char(s[i])) {
+            return 1;
+        }
     }
     return 0;
 }
 
-/*****************************************************************************
-- Helper: Build full path for bookmark database (e.g., E:\textvp_pos.dat)
- *****************************************************************************/
-static void get_bookmark_path(VMWSTR out_path) {
-    VMWCHAR fname[32];
-    vm_ascii_to_ucs2(fname, sizeof(fname), "textvp_pos.dat");
-    create_auto_full_path_name(out_path, fname);
+static void draw_aligned_line(VMINT y, const VMWCHAR *text, VMUINT16 fg) {
+    VMINT x = MARGIN_LEFT;
+    if (line_has_arabic(text)) {
+        VMINT line_w = vm_graphic_get_string_width((VMWSTR)text);
+        x = My_screen_width - MARGIN_RIGHT - line_w;
+        if (x < MARGIN_LEFT) {
+            x = MARGIN_LEFT;
+        }
+    }
+    vm_graphic_textout(buffer, x, y, (VMWSTR)text, wstrlen((VMWSTR)text), fg);
+}
+
+static void draw_popup_chrome(const VMWCHAR *title, const char *footer_ascii) {
+    VMUINT16 bg = get_bg_color();
+    VMUINT16 fg = get_fg_color();
+    int hdr_h = get_line_height() + 4;
+    VMWCHAR footer_w[48];
+
+    vm_graphic_fill_rect(buffer, 0, 0, My_screen_width, hdr_h, fg, fg);
+    vm_graphic_textout(buffer, MARGIN_LEFT, 2, (VMWSTR)title, wstrlen((VMWSTR)title), bg);
+
+    vm_font_set_font_size(VM_SMALL_FONT);
+    vm_graphic_fill_rect(buffer, 0, My_screen_height - 16, My_screen_width, 16, fg, fg);
+    vm_ascii_to_ucs2(footer_w, sizeof(footer_w), (VMCHAR *)footer_ascii);
+    vm_graphic_textout(buffer, MARGIN_LEFT, My_screen_height - 15, footer_w, wstrlen(footer_w), bg);
+    apply_reader_font();
+}
+
+static void close_dict_files(void) {
+    if (g_f_idx >= 0) {
+        vm_file_close(g_f_idx);
+        g_f_idx = -1;
+        g_idx_sz = 0;
+    }
+    if (g_f_dat >= 0) {
+        vm_file_close(g_f_dat);
+        g_f_dat = -1;
+    }
 }
 
 /*****************************************************************************
-- Helper: Apply a BookmarkRecord to the active reading state (returns 1 if file valid)
+- Bookmark Database (E:\t9-reader.dat, MRU up to MAX_BOOKMARKS)
  *****************************************************************************/
+static void get_root_file_path(const char *ascii_name, VMWSTR out_path) {
+    VMWCHAR fname[32];
+    vm_ascii_to_ucs2(fname, sizeof(fname), (VMCHAR *)ascii_name);
+    create_auto_full_path_name(out_path, fname);
+}
+
+static VMFILE open_bookmark_db(int *out_count) {
+    VMWCHAR bm_path[100];
+    VMFILE f_bm;
+    VMUINT nread = 0;
+    BookmarkHeader hdr;
+
+    get_root_file_path(BOOKMARK_FILE, bm_path);
+    f_bm = vm_file_open(bm_path, MODE_READ, TRUE);
+    if (f_bm < 0) {
+        return -1;
+    }
+
+    memset(&hdr, 0, sizeof(hdr));
+    vm_file_read(f_bm, &hdr, sizeof(hdr), &nread);
+    if (nread != sizeof(hdr) || hdr.magic != BOOKMARK_MAGIC || hdr.count <= 0) {
+        vm_file_close(f_bm);
+        return -1;
+    }
+
+    *out_count = (hdr.count > MAX_BOOKMARKS) ? MAX_BOOKMARKS : hdr.count;
+    return f_bm;
+}
+
 static VMINT apply_bookmark_record(const BookmarkRecord *rec) {
     VMFILE f_chk;
     VMINT fsize = 0;
@@ -162,13 +256,9 @@ static VMINT apply_bookmark_record(const BookmarkRecord *rec) {
     return 1;
 }
 
-/*****************************************************************************
-- save_bookmark: Upsert current book at index 0 (Most Recently Used, max 100)
- *****************************************************************************/
 void save_bookmark(void) {
     VMWCHAR bm_path[100];
     VMWCHAR tmp_path[100];
-    VMWCHAR tmp_name[32];
     VMFILE f_in;
     VMFILE f_out;
     VMUINT nread = 0;
@@ -191,29 +281,23 @@ void save_bookmark(void) {
     cur.font_mode = g_font_mode;
     cur.dark_mode = g_dark_mode;
 
-    get_bookmark_path(bm_path);
-    vm_ascii_to_ucs2(tmp_name, sizeof(tmp_name), "textvp_pos.tmp");
-    create_auto_full_path_name(tmp_path, tmp_name);
-
-    f_in = vm_file_open(bm_path, MODE_READ, TRUE);
+    f_in = open_bookmark_db(&existing_count);
     if (f_in >= 0) {
-        memset(&hdr, 0, sizeof(hdr));
-        vm_file_read(f_in, &hdr, sizeof(hdr), &nread);
-        if (nread == sizeof(hdr) && hdr.magic == BOOKMARK_MAGIC && hdr.count > 0) {
-            existing_count = (hdr.count > MAX_BOOKMARKS) ? MAX_BOOKMARKS : hdr.count;
-            for (i = 0; i < existing_count && kept < (MAX_BOOKMARKS - 1); i++) {
-                memset(&item, 0, sizeof(item));
-                vm_file_read(f_in, &item, sizeof(item), &nread);
-                if (nread != sizeof(item)) {
-                    break;
-                }
-                if (item.file_path[0] != 0 && vm_wstrcmp(item.file_path, cur.file_path) != 0) {
-                    kept++;
-                }
+        for (i = 0; i < existing_count && kept < (MAX_BOOKMARKS - 1); i++) {
+            memset(&item, 0, sizeof(item));
+            vm_file_read(f_in, &item, sizeof(item), &nread);
+            if (nread != sizeof(item)) {
+                break;
+            }
+            if (item.file_path[0] != 0 && vm_wstrcmp(item.file_path, cur.file_path) != 0) {
+                kept++;
             }
         }
         vm_file_close(f_in);
     }
+
+    get_root_file_path(BOOKMARK_FILE, bm_path);
+    get_root_file_path(BOOKMARK_TMP, tmp_path);
 
     f_out = vm_file_open(tmp_path, MODE_CREATE_ALWAYS_WRITE, TRUE);
     if (f_out < 0) {
@@ -226,11 +310,9 @@ void save_bookmark(void) {
     vm_file_write(f_out, &cur, sizeof(cur), &written);
 
     if (kept > 0) {
-        f_in = vm_file_open(bm_path, MODE_READ, TRUE);
+        f_in = open_bookmark_db(&existing_count);
         if (f_in >= 0) {
-            BookmarkHeader old_hdr;
             int copied = 0;
-            vm_file_read(f_in, &old_hdr, sizeof(old_hdr), &nread);
             for (i = 0; i < existing_count && copied < kept; i++) {
                 memset(&item, 0, sizeof(item));
                 vm_file_read(f_in, &item, sizeof(item), &nread);
@@ -252,36 +334,22 @@ void save_bookmark(void) {
     g_unsaved_turns = 0;
 }
 
-/*****************************************************************************
-- load_bookmark_for_path: Look up a specific book in the database (returns 1 if found)
- *****************************************************************************/
 VMINT load_bookmark_for_path(VMWSTR target_path) {
-    VMWCHAR bm_path[100];
     VMFILE f_bm;
     VMUINT nread = 0;
-    BookmarkHeader hdr;
     BookmarkRecord item;
-    int count;
+    int count = 0;
     int i;
 
     if (target_path == NULL || target_path[0] == 0) {
         return 0;
     }
 
-    get_bookmark_path(bm_path);
-    f_bm = vm_file_open(bm_path, MODE_READ, TRUE);
+    f_bm = open_bookmark_db(&count);
     if (f_bm < 0) {
         return 0;
     }
 
-    memset(&hdr, 0, sizeof(hdr));
-    vm_file_read(f_bm, &hdr, sizeof(hdr), &nread);
-    if (nread != sizeof(hdr) || hdr.magic != BOOKMARK_MAGIC || hdr.count <= 0) {
-        vm_file_close(f_bm);
-        return 0;
-    }
-
-    count = (hdr.count > MAX_BOOKMARKS) ? MAX_BOOKMARKS : hdr.count;
     for (i = 0; i < count; i++) {
         memset(&item, 0, sizeof(item));
         vm_file_read(f_bm, &item, sizeof(item), &nread);
@@ -298,32 +366,27 @@ VMINT load_bookmark_for_path(VMWSTR target_path) {
     return 0;
 }
 
-/*****************************************************************************
-- load_latest_bookmark: Restore the most recently read book on startup
- *****************************************************************************/
 VMINT load_latest_bookmark(void) {
-    VMWCHAR bm_path[100];
     VMFILE f_bm;
     VMUINT nread = 0;
-    BookmarkHeader hdr;
     BookmarkRecord item;
-    int count;
+    int count = 0;
     int i;
 
-    get_bookmark_path(bm_path);
-    f_bm = vm_file_open(bm_path, MODE_READ, TRUE);
+    f_bm = open_bookmark_db(&count);
+    if (f_bm < 0) {
+        VMWCHAR old_path[100];
+        VMWCHAR bm_path[100];
+        get_root_file_path(LEGACY_BM_FILE, old_path);
+        get_root_file_path(BOOKMARK_FILE, bm_path);
+        if (vm_file_rename(old_path, bm_path) == 0) {
+            f_bm = open_bookmark_db(&count);
+        }
+    }
     if (f_bm < 0) {
         return 0;
     }
 
-    memset(&hdr, 0, sizeof(hdr));
-    vm_file_read(f_bm, &hdr, sizeof(hdr), &nread);
-    if (nread != sizeof(hdr) || hdr.magic != BOOKMARK_MAGIC || hdr.count <= 0) {
-        vm_file_close(f_bm);
-        return 0;
-    }
-
-    count = (hdr.count > MAX_BOOKMARKS) ? MAX_BOOKMARKS : hdr.count;
     for (i = 0; i < count; i++) {
         memset(&item, 0, sizeof(item));
         vm_file_read(f_bm, &item, sizeof(item), &nread);
@@ -341,7 +404,7 @@ VMINT load_latest_bookmark(void) {
 }
 
 /*****************************************************************************
-- Helper: Return active font line height in pixels
+- Layout, UTF-8 & Pagination Helpers
  *****************************************************************************/
 VMINT get_line_height(void) {
     VMINT h = vm_graphic_get_character_height();
@@ -351,21 +414,42 @@ VMINT get_line_height(void) {
     return h + LINE_GAP;
 }
 
-/*****************************************************************************
-- Helper: Return how many lines safely fit within top/bottom bezel margins
- *****************************************************************************/
 VMINT get_lines_per_page(void) {
     VMINT avail_h = My_screen_height - MARGIN_TOP - MARGIN_BOTTOM;
     VMINT lh = get_line_height();
     VMINT lines = avail_h / lh;
-    if (lines < 1) lines = 1;
-    if (lines > MAX_DISPLAY_LINES) lines = MAX_DISPLAY_LINES;
+    if (lines < 1) {
+        lines = 1;
+    }
+    if (lines > MAX_DISPLAY_LINES) {
+        lines = MAX_DISPLAY_LINES;
+    }
     return lines;
 }
 
-/*****************************************************************************
-- Helper: UTF-8 sequence byte length so multi-byte characters never split
- *****************************************************************************/
+static int get_page_step_bytes(void) {
+    return (simbl_kiek_pirm_lape > 0) ? simbl_kiek_pirm_lape : 380;
+}
+
+static void push_page_history(int pos) {
+    if (pageHistoryCount < MAX_PAGE_HISTORY) {
+        pageHistory[pageHistoryCount++] = pos;
+    }
+}
+
+static void navigate_to_page(int new_start, int new_page_num, int record_history, int persist_now) {
+    if (record_history) {
+        push_page_history(pageStartPos);
+    }
+    pageStartPos = new_start;
+    dynamicPosition = new_start;
+    pageCounter = (new_page_num < 1) ? 1 : new_page_num;
+    mre_read_file_display(file_pathw);
+    if (persist_now) {
+        save_bookmark();
+    }
+}
+
 static int utf8_char_bytes(unsigned char c) {
     if ((c & 0x80) == 0x00) return 1;
     if ((c & 0xE0) == 0xC0) return 2;
@@ -374,9 +458,6 @@ static int utf8_char_bytes(unsigned char c) {
     return 1;
 }
 
-/*****************************************************************************
-- Helper: Step backward ~1 page cleanly on a word/line boundary when history is empty
- *****************************************************************************/
 static int find_prev_page_offset(int current_pos, int step) {
     VMFILE f_back;
     VMUINT nread = 0;
@@ -412,13 +493,13 @@ static int find_prev_page_offset(int current_pos, int step) {
 }
 
 /* ============================================================================
- *  Anchored StarDict Lookup & Word Cursor Helpers
+ *  Offline StarDict Lookup (Top 10 Near Occurrences) & Word Cursor
  * ============================================================================ */
 
 static int is_ucs2_letter(VMWCHAR ch) {
     if (ch >= L'A' && ch <= L'Z') return 1;
     if (ch >= L'a' && ch <= L'z') return 1;
-    if (ch >= 0x00C0 && ch <= 0x024F) return 1; /* Umlauts, sharp-s, Latin ext */
+    if (ch >= 0x00C0 && ch <= 0x024F) return 1;
     return 0;
 }
 
@@ -426,7 +507,7 @@ static void build_screen_words(void) {
     int r, c, len;
     VMWCHAR tmp[MAX_LINE_CHARS + 2];
 
-    vm_font_set_font_size(g_font_mode == 1 ? VM_LARGE_FONT : VM_SMALL_FONT);
+    apply_reader_font();
     g_scr_word_count = 0;
 
     for (r = 0; r < currentLineCount && g_scr_word_count < MAX_SCREEN_WORDS; r++) {
@@ -437,7 +518,9 @@ static void build_screen_words(void) {
             while (c < len && !is_ucs2_letter(oneDisplay[r][c])) {
                 c++;
             }
-            if (c >= len) break;
+            if (c >= len) {
+                break;
+            }
             start = c;
             while (c < len && (is_ucs2_letter(oneDisplay[r][c]) ||
                    (oneDisplay[r][c] == L'-' && c + 1 < len && is_ucs2_letter(oneDisplay[r][c + 1])))) {
@@ -464,6 +547,7 @@ static void build_screen_words(void) {
             }
         }
     }
+
     if (g_scr_word_sel >= g_scr_word_count) {
         g_scr_word_sel = (g_scr_word_count > 0) ? (g_scr_word_count - 1) : 0;
     }
@@ -504,194 +588,234 @@ static VMUINT32 sd_read_be32(const unsigned char *p) {
            ((VMUINT32)p[3]);
 }
 
-static int sd_read_idx_at(VMFILE f, VMINT pos, char *w, int max_w, VMUINT32 *off, VMUINT32 *len) {
-    unsigned char buf[160];
+static int sd_parse_buf_rec(const unsigned char *buf, int nread, int pos,
+                            char *w, int max_w, VMUINT32 *off, VMUINT32 *len) {
+    int i;
+    if (pos < 0 || pos >= nread - 9 || buf[pos] < 0x20) {
+        return 0;
+    }
+    for (i = pos; i < nread - 8 && buf[i] != '\0'; i++) {}
+    if (i >= nread - 8 || i == pos) {
+        return 0;
+    }
+    *off = sd_read_be32(&buf[i + 1]);
+    *len = sd_read_be32(&buf[i + 5]);
+    if (*len == 0 || *len > 500000) {
+        return 0;
+    }
+    if (w != NULL && max_w > 0) {
+        int n = ((i - pos) < max_w - 1) ? (i - pos) : (max_w - 1);
+        memcpy(w, &buf[pos], n);
+        w[n] = '\0';
+    }
+    return (i - pos) + 9;
+}
+
+static VMINT sd_find_next_record(VMFILE f, VMINT approx, VMINT idx_sz, char *out_w, int max_w) {
+    unsigned char scan[512];
     VMUINT nread = 0;
     int i;
-    vm_file_seek(f, pos, BASE_BEGIN);
-    vm_file_read(f, buf, sizeof(buf), &nread);
-    for (i = 0; i < (int)nread - 8; i++) {
-        if (buf[i] == '\0') {
-            int n = (i < max_w - 1) ? i : (max_w - 1);
-            memcpy(w, buf, n);
-            w[n] = '\0';
-            *off = sd_read_be32(&buf[i + 1]);
-            *len = sd_read_be32(&buf[i + 5]);
-            return i + 9;
-        }
+
+    if (approx < 0) {
+        approx = 0;
     }
-    return 0;
-}
+    vm_file_seek(f, approx, BASE_BEGIN);
+    vm_file_read(f, scan, sizeof(scan), &nread);
+    if ((int)nread <= 9) {
+        return -1;
+    }
 
-static int sd_valid_boundary(VMFILE f, VMINT pos, VMINT idx_sz) {
-    char w1[128], w2[128];
-    VMUINT32 o1, l1, o2, l2;
-    int s1 = sd_read_idx_at(f, pos, w1, sizeof(w1), &o1, &l1);
-    int s2;
-    if (s1 <= 9 || l1 == 0 || l1 > 500000 || (unsigned char)w1[0] < 0x20) return 0;
-    if (pos + s1 == idx_sz) return 1;
-    s2 = sd_read_idx_at(f, pos + s1, w2, sizeof(w2), &o2, &l2);
-    return (s2 > 9 && l2 > 0 && l2 <= 500000 && (unsigned char)w2[0] >= 0x20 && strcmp(w1, w2) <= 0);
-}
+    if (approx == 0) {
+        VMUINT32 o1, l1;
+        return (sd_parse_buf_rec(scan, (int)nread, 0, out_w, max_w, &o1, &l1) > 0) ? 0 : -1;
+    }
 
-static void sd_ensure_anchors(VMFILE f, VMINT idx_sz) {
-    int k, i;
-    unsigned char scan[320];
-    VMUINT nread;
-    if (g_idx_anchor_size == idx_sz) return;
-    g_idx_anchors[0] = 0;
-    for (k = 1; k < NUM_IDX_ANCHORS; k++) {
-        VMINT approx = (VMINT)(((long long)idx_sz * k) / NUM_IDX_ANCHORS);
-        VMINT found = -1;
-        nread = 0;
-        vm_file_seek(f, approx, BASE_BEGIN);
-        vm_file_read(f, scan, sizeof(scan), &nread);
-        for (i = 0; i < (int)nread - 12; i++) {
-            if (scan[i] == '\0' && sd_valid_boundary(f, approx + i + 9, idx_sz)) {
-                found = approx + i + 9;
-                break;
+    for (i = 0; i < (int)nread - 12; i++) {
+        if (scan[i] == '\0') {
+            int p1 = i + 9;
+            VMUINT32 o1, l1, o2, l2;
+            int s1 = sd_parse_buf_rec(scan, (int)nread, p1, out_w, max_w, &o1, &l1);
+            if (s1 > 0) {
+                if (approx + p1 + s1 >= idx_sz ||
+                    sd_parse_buf_rec(scan, (int)nread, p1 + s1, NULL, 0, &o2, &l2) > 0) {
+                    return approx + p1;
+                }
             }
         }
-        g_idx_anchors[k] = (found > g_idx_anchors[k - 1]) ? found : g_idx_anchors[k - 1];
     }
-    g_idx_anchor_size = idx_sz;
+    return -1;
 }
 
-/* Collects up to max_hits matching (offset, length) pairs, preferring shorter core definitions */
-static int sd_find_word_multi(VMFILE f, VMINT idx_sz, const char *target,
-                              VMUINT32 *offs, VMUINT32 *lens, int max_hits) {
-    int lo = 0, hi = NUM_IDX_ANCHORS - 1;
+static void cand_add_entry(const char *w, VMUINT32 o, VMUINT32 l) {
+    int i, m;
+
+    for (i = 0; i < g_cand_count; i++) {
+        if (strcmp(g_cands[i].word, w) == 0) {
+            for (m = 0; m < g_cands[i].def_count; m++) {
+                if (g_cands[i].offs[m] == o) {
+                    return;
+                }
+            }
+            if (g_cands[i].def_count < MAX_CAND_DEFS) {
+                g_cands[i].offs[g_cands[i].def_count] = o;
+                g_cands[i].lens[g_cands[i].def_count] = l;
+                g_cands[i].def_count++;
+            } else {
+                int worst = 0;
+                for (m = 1; m < g_cands[i].def_count; m++) {
+                    if (g_cands[i].lens[m] > g_cands[i].lens[worst]) {
+                        worst = m;
+                    }
+                }
+                if (l < g_cands[i].lens[worst]) {
+                    g_cands[i].offs[worst] = o;
+                    g_cands[i].lens[worst] = l;
+                }
+            }
+            return;
+        }
+    }
+
+    if (g_cand_count < MAX_CANDIDATES) {
+        DictCandidate *c = &g_cands[g_cand_count++];
+        memset(c, 0, sizeof(*c));
+        strncpy(c->word, w, sizeof(c->word) - 1);
+        utf8_to_ucs2_buf(c->word, c->wword, sizeof(c->wword));
+        c->offs[0] = o;
+        c->lens[0] = l;
+        c->def_count = 1;
+    }
+}
+
+static void sd_collect_prefix(VMFILE f, VMINT idx_sz, const char *prefix) {
+    VMINT lo = 0, hi = idx_sz;
+    int plen = (int)strlen(prefix);
     VMINT cur, cpos = -1;
     unsigned char chunk[4096];
     int cvalid = 0;
-    char w[128];
-    int hits = 0;
+    char w[256];
     int scanned = 0;
 
-    sd_ensure_anchors(f, idx_sz);
-
-    /* Find the LAST anchor strictly less than target so we never miss duplicate keys */
-    while (lo < hi) {
-        int mid = (lo + hi + 1) / 2;
-        VMUINT32 tmp_o, tmp_l;
-        if (sd_read_idx_at(f, g_idx_anchors[mid], w, sizeof(w), &tmp_o, &tmp_l) <= 0) {
-            hi = mid - 1;
-            continue;
-        }
-        if (strcmp(w, target) < 0) lo = mid;
-        else hi = mid - 1;
+    if (plen <= 0 || idx_sz <= 0 || g_cand_count >= MAX_CANDIDATES) {
+        return;
     }
 
-    cur = g_idx_anchors[lo];
-    while (cur < idx_sz && scanned < 200) {
+    while ((hi - lo) > 2048) {
+        VMINT mid = lo + ((hi - lo) / 2);
+        VMINT rec = sd_find_next_record(f, mid, idx_sz, w, sizeof(w));
+        if (rec < 0 || rec >= hi) {
+            hi = mid;
+        } else if (strcmp(w, prefix) < 0) {
+            lo = rec;
+        } else {
+            hi = rec;
+        }
+    }
+
+    cur = lo;
+    while (cur < idx_sz && scanned < 40 && g_cand_count < MAX_CANDIDATES) {
         int rel, i, n, cmp;
-        if (cpos < 0 || cur < cpos || (cur - cpos) > cvalid - 160) {
+        if (cpos < 0 || cur < cpos || (cur - cpos) > cvalid - 520) {
             VMUINT nr = 0;
             cpos = cur;
             vm_file_seek(f, cpos, BASE_BEGIN);
             vm_file_read(f, chunk, sizeof(chunk), &nr);
             cvalid = (int)nr;
-            if (cvalid <= 9) break;
+            if (cvalid <= 9) {
+                break;
+            }
         }
         rel = (int)(cur - cpos);
         for (i = rel; i < cvalid - 8 && chunk[i] != '\0'; i++) {}
-        if (i >= cvalid - 8) break;
+        if (i >= cvalid - 8) {
+            if (rel == 0) {
+                break;
+            }
+            cpos = -1;
+            continue;
+        }
         n = ((i - rel) < (int)sizeof(w) - 1) ? (i - rel) : ((int)sizeof(w) - 1);
         memcpy(w, &chunk[rel], n);
         w[n] = '\0';
 
-        cmp = strcmp(w, target);
+        cmp = strncmp(w, prefix, plen);
         if (cmp == 0) {
-            VMUINT32 o = sd_read_be32(&chunk[i + 1]);
-            VMUINT32 l = sd_read_be32(&chunk[i + 5]);
-            int dup = 0, m;
             scanned++;
-            for (m = 0; m < hits; m++) {
-                if (offs[m] == o) {
-                    dup = 1;
-                    break;
-                }
-            }
-            if (!dup) {
-                if (hits < max_hits) {
-                    offs[hits] = o;
-                    lens[hits] = l;
-                    hits++;
-                } else {
-                    /* Replace longest existing entry if this one is more concise */
-                    int worst = 0;
-                    for (m = 1; m < hits; m++) {
-                        if (lens[m] > lens[worst]) worst = m;
-                    }
-                    if (l < lens[worst]) {
-                        offs[worst] = o;
-                        lens[worst] = l;
-                    }
-                }
-            }
+            cand_add_entry(w, sd_read_be32(&chunk[i + 1]), sd_read_be32(&chunk[i + 5]));
         } else if (cmp > 0) {
             break;
         }
         cur += (i - rel) + 9;
     }
-    return hits;
 }
 
-static int sd_lookup_german(VMFILE f, VMINT sz, const char *word,
-                            VMUINT32 *offs, VMUINT32 *lens, int max_hits) {
-    static const char *suf[] = { "", "en", "e", "er", "es", "em", "n", "s", "t", "te", "ten", NULL };
-    char low[96], cap[96], stem[96];
-    int i = 0, j = 0, k, wlen, hits;
-
-    hits = sd_find_word_multi(f, sz, word, offs, lens, max_hits);
-    if (hits > 0) return hits;
-
-    while (word[i] && j < 94) {
-        unsigned char c = (unsigned char)word[i];
+static int utf8_lowercase_de(const char *src, char *dst, int max_bytes) {
+    int i = 0, j = 0;
+    while (src[i] && j < max_bytes - 2) {
+        unsigned char c = (unsigned char)src[i];
         if (c >= 'A' && c <= 'Z') {
-            low[j++] = (char)(c + 32);
+            dst[j++] = (char)(c + 32);
             i++;
-        } else if (c == 0xC3 && ((unsigned char)word[i + 1] == 0x84 ||
-                                  (unsigned char)word[i + 1] == 0x96 ||
-                                  (unsigned char)word[i + 1] == 0x9C)) {
-            low[j++] = (char)0xC3;
-            low[j++] = (char)(word[i + 1] + 0x20);
+        } else if (c == 0xC3 && ((unsigned char)src[i + 1] == 0x84 ||
+                                  (unsigned char)src[i + 1] == 0x96 ||
+                                  (unsigned char)src[i + 1] == 0x9C)) {
+            dst[j++] = (char)0xC3;
+            dst[j++] = (char)(src[i + 1] + 0x20);
             i += 2;
         } else {
-            low[j++] = word[i++];
+            dst[j++] = src[i++];
         }
     }
-    low[j] = '\0';
-    wlen = j;
+    dst[j] = '\0';
+    return j;
+}
 
-    for (k = 0; suf[k] != NULL; k++) {
-        int slen = (int)strlen(suf[k]);
-        if (k > 0 && wlen - slen < 3) continue;
-        if (slen > 0 && strcmp(low + wlen - slen, suf[k]) != 0) continue;
-        memcpy(stem, low, wlen - slen);
-        stem[wlen - slen] = '\0';
+static void utf8_capitalize_de(const char *src, char *dst, int max_bytes) {
+    strncpy(dst, src, max_bytes - 1);
+    dst[max_bytes - 1] = '\0';
+    if (dst[0] >= 'a' && dst[0] <= 'z') {
+        dst[0] -= 32;
+    } else if ((unsigned char)dst[0] == 0xC3 && ((unsigned char)dst[1] == 0xA4 ||
+               (unsigned char)dst[1] == 0xB6 || (unsigned char)dst[1] == 0xBC)) {
+        dst[1] -= 0x20;
+    }
+}
 
-        hits = sd_find_word_multi(f, sz, stem, offs, lens, max_hits);
-        if (hits > 0) return hits;
+static void sd_collect_case_pair(VMFILE f, VMINT sz, const char *primary, const char *secondary) {
+    sd_collect_prefix(f, sz, primary);
+    if (strcmp(secondary, primary) != 0 && g_cand_count < MAX_CANDIDATES) {
+        sd_collect_prefix(f, sz, secondary);
+    }
+}
 
-        strcpy(cap, stem);
-        if (cap[0] >= 'a' && cap[0] <= 'z') cap[0] -= 32;
-        else if ((unsigned char)cap[0] == 0xC3 && ((unsigned char)cap[1] == 0xA4 ||
-                 (unsigned char)cap[1] == 0xB6 || (unsigned char)cap[1] == 0xBC)) {
-            cap[1] -= 0x20;
-        }
-        if (strcmp(cap, stem) != 0) {
-            hits = sd_find_word_multi(f, sz, cap, offs, lens, max_hits);
-            if (hits > 0) return hits;
-        }
+static void sd_build_candidates(VMFILE f, VMINT sz, const char *word) {
+    static const char *suf[] = { "en", "ten", "e", "er", "es", "em", "st", "te", "n", "s", "t", NULL };
+    char low[96], cap[96], stem[96];
+    int wlen, k;
 
-        if (k > 0 && strlen(stem) + 2 < sizeof(stem)) {
-            strcat(stem, "en");
-            hits = sd_find_word_multi(f, sz, stem, offs, lens, max_hits);
-            if (hits > 0) return hits;
+    g_cand_count = 0;
+    g_cand_sel = 0;
+    g_cand_scroll = 0;
+
+    wlen = utf8_lowercase_de(word, low, sizeof(low));
+
+    /* Pass 1: Direct word + lowercase */
+    sd_collect_case_pair(f, sz, word, low);
+
+    /* Pass 2: German inflection stem fallback ONLY when Pass 1 found nothing */
+    if (g_cand_count == 0) {
+        for (k = 0; suf[k] != NULL; k++) {
+            int slen = (int)strlen(suf[k]);
+            if (wlen - slen < 3) continue;
+            if (strcmp(low + wlen - slen, suf[k]) != 0) continue;
+
+            memcpy(stem, low, wlen - slen);
+            stem[wlen - slen] = '\0';
+            utf8_capitalize_de(stem, cap, sizeof(cap));
+            sd_collect_case_pair(f, sz, stem, cap);
+            break;
         }
     }
-    return 0;
 }
 
 static void ucs2_to_utf8_clean(const VMWCHAR *src, int count, char *dst, int max_bytes) {
@@ -715,6 +839,12 @@ static void ucs2_to_utf8_clean(const VMWCHAR *src, int count, char *dst, int max
     dst[j] = '\0';
 }
 
+static void flush_dict_line(const char *line_utf8) {
+    VMWCHAR ucs2_tmp[MAX_LINE_CHARS + 4];
+    utf8_to_ucs2_buf(line_utf8, ucs2_tmp, sizeof(ucs2_tmp));
+    vm_wstrncpy(g_dict_lines[g_dict_line_count++], ucs2_tmp, MAX_LINE_CHARS - 1);
+}
+
 static void wrap_utf8_to_dict_lines(const char *utf8) {
     int max_w = My_screen_width - MARGIN_LEFT - MARGIN_RIGHT;
     char line[256] = "";
@@ -724,7 +854,7 @@ static void wrap_utf8_to_dict_lines(const char *utf8) {
     int llen = 0;
     const char *p = utf8;
 
-    vm_font_set_font_size(g_font_mode == 1 ? VM_LARGE_FONT : VM_SMALL_FONT);
+    apply_reader_font();
     memset(g_dict_lines, 0, sizeof(g_dict_lines));
     g_dict_line_count = 0;
 
@@ -732,11 +862,10 @@ static void wrap_utf8_to_dict_lines(const char *utf8) {
         int tlen = 0;
         if (*p == '\n') {
             if (llen > 0) {
-                memset(ucs2_tmp, 0, sizeof(ucs2_tmp));
-                vm_chset_convert(VM_CHSET_UTF8, VM_CHSET_UCS2, line, (VMCHAR *)ucs2_tmp, sizeof(ucs2_tmp) - 2);
-                vm_wstrncpy(g_dict_lines[g_dict_line_count], ucs2_tmp, MAX_LINE_CHARS - 1);
+                flush_dict_line(line);
+            } else {
+                g_dict_line_count++;
             }
-            g_dict_line_count++;
             llen = 0;
             line[0] = '\0';
             p++;
@@ -749,24 +878,25 @@ static void wrap_utf8_to_dict_lines(const char *utf8) {
             while (*p && *p != ' ' && *p != '\t' && *p != '\n' && *p != '\r' && tlen < 120) {
                 int cb = utf8_char_bytes((unsigned char)*p);
                 int b;
-                for (b = 0; b < cb && *p; b++) tok[tlen++] = *p++;
+                for (b = 0; b < cb && *p; b++) {
+                    tok[tlen++] = *p++;
+                }
             }
         }
         tok[tlen] = '\0';
-        if (llen == 0 && tok[0] == ' ') continue;
+        if (llen == 0 && tok[0] == ' ') {
+            continue;
+        }
 
         if (llen + tlen < (int)sizeof(line) - 1) {
             strcpy(test, line);
             strcat(test, tok);
-            memset(ucs2_tmp, 0, sizeof(ucs2_tmp));
-            vm_chset_convert(VM_CHSET_UTF8, VM_CHSET_UCS2, test, (VMCHAR *)ucs2_tmp, sizeof(ucs2_tmp) - 2);
+            utf8_to_ucs2_buf(test, ucs2_tmp, sizeof(ucs2_tmp));
             if (vm_graphic_get_string_width(ucs2_tmp) <= max_w || llen == 0) {
                 strcpy(line, test);
                 llen += tlen;
             } else {
-                memset(ucs2_tmp, 0, sizeof(ucs2_tmp));
-                vm_chset_convert(VM_CHSET_UTF8, VM_CHSET_UCS2, line, (VMCHAR *)ucs2_tmp, sizeof(ucs2_tmp) - 2);
-                vm_wstrncpy(g_dict_lines[g_dict_line_count++], ucs2_tmp, MAX_LINE_CHARS - 1);
+                flush_dict_line(line);
                 llen = 0;
                 line[0] = '\0';
                 if (tok[0] != ' ') {
@@ -778,65 +908,130 @@ static void wrap_utf8_to_dict_lines(const char *utf8) {
     }
 
     if (llen > 0 && g_dict_line_count < DICT_MAX_LINES) {
-        memset(ucs2_tmp, 0, sizeof(ucs2_tmp));
-        vm_chset_convert(VM_CHSET_UTF8, VM_CHSET_UCS2, line, (VMCHAR *)ucs2_tmp, sizeof(ucs2_tmp) - 2);
-        vm_wstrncpy(g_dict_lines[g_dict_line_count++], ucs2_tmp, MAX_LINE_CHARS - 1);
+        flush_dict_line(line);
     }
+}
+
+static void draw_candidates_popup(void) {
+    VMUINT16 bg = get_bg_color();
+    VMUINT16 fg = get_fg_color();
+    int line_h = get_line_height();
+    int hdr_h = line_h + 4;
+    int bot_y = My_screen_height - 18;
+    int visible_rows = (bot_y - (hdr_h + 3)) / line_h;
+    int y = hdr_h + 3;
+    int i;
+    char footer_a[48];
+
+    if (visible_rows < 1) {
+        visible_rows = 1;
+    }
+    if (g_cand_sel < g_cand_scroll) {
+        g_cand_scroll = g_cand_sel;
+    }
+    if (g_cand_sel >= g_cand_scroll + visible_rows) {
+        g_cand_scroll = g_cand_sel - visible_rows + 1;
+    }
+
+    apply_reader_font();
+    vm_graphic_fill_rect(buffer, 0, 0, My_screen_width, My_screen_height, bg, bg);
+
+    for (i = g_cand_scroll; i < g_cand_count && (y + line_h) <= bot_y; i++) {
+        VMUINT16 row_fg = (i == g_cand_sel) ? bg : fg;
+        if (i == g_cand_sel) {
+            vm_graphic_fill_rect(buffer, 2, y - 1, My_screen_width - 4, line_h, fg, fg);
+        }
+        vm_graphic_textout(buffer, MARGIN_LEFT, y, g_cands[i].wword, wstrlen(g_cands[i].wword), row_fg);
+        y += line_h;
+    }
+
+    sprintf(footer_a, "OK:Open  0:Read (%d/%d)", g_cand_sel + 1, g_cand_count);
+    draw_popup_chrome(g_dict_title, footer_a);
+    vm_graphic_flush_layer(layer_hdl, 1);
 }
 
 static void draw_dict_popup(void) {
     VMUINT16 bg = get_bg_color();
     VMUINT16 fg = get_fg_color();
     int line_h = get_line_height();
-    int hdr_h = line_h + 4;
     int bot_y = My_screen_height - 18;
-    int y = hdr_h + 3;
+    int y = line_h + 7;
     int i;
-    VMCHAR footer_a[48];
-    VMWCHAR footer_w[48];
+    char footer_a[48];
 
-    vm_font_set_font_size(g_font_mode == 1 ? VM_LARGE_FONT : VM_SMALL_FONT);
+    apply_reader_font();
     vm_graphic_fill_rect(buffer, 0, 0, My_screen_width, My_screen_height, bg, bg);
-
-    /* Inverted header bar with queried word */
-    vm_graphic_fill_rect(buffer, 0, 0, My_screen_width, hdr_h, fg, fg);
-    vm_graphic_textout(buffer, MARGIN_LEFT, 2, g_dict_title, wstrlen(g_dict_title), bg);
 
     for (i = g_dict_scroll; i < g_dict_line_count && (y + line_h) <= bot_y; i++) {
         if (g_dict_lines[i][0] != 0) {
-            if (line_has_arabic(g_dict_lines[i])) {
-                VMINT line_w = vm_graphic_get_string_width(g_dict_lines[i]);
-                VMINT rx = My_screen_width - MARGIN_RIGHT - line_w;
-                if (rx < MARGIN_LEFT) rx = MARGIN_LEFT;
-                vm_graphic_textout(buffer, rx, y, g_dict_lines[i], wstrlen(g_dict_lines[i]), fg);
-            } else {
-                vm_graphic_textout(buffer, MARGIN_LEFT, y, g_dict_lines[i], wstrlen(g_dict_lines[i]), fg);
-            }
+            draw_aligned_line(y, g_dict_lines[i], fg);
         }
         y += line_h;
     }
 
-    /* Footer */
-    vm_font_set_font_size(VM_SMALL_FONT);
-    vm_graphic_fill_rect(buffer, 0, My_screen_height - 16, My_screen_width, 16, fg, fg);
-    sprintf(footer_a, "OK:Words  0:Read (%d/%d)", g_dict_scroll + 1,
-            (g_dict_line_count > 0) ? g_dict_line_count : 1);
-    vm_ascii_to_ucs2(footer_w, sizeof(footer_w), footer_a);
-    vm_graphic_textout(buffer, MARGIN_LEFT, My_screen_height - 15, footer_w, wstrlen(footer_w), bg);
-    vm_font_set_font_size(g_font_mode == 1 ? VM_LARGE_FONT : VM_SMALL_FONT);
-
+    sprintf(footer_a, "%s  0:Read (%d/%d)", (g_cand_count > 1) ? "OK:List" : "OK:Words",
+            g_dict_scroll + 1, (g_dict_line_count > 0) ? g_dict_line_count : 1);
+    draw_popup_chrome(g_dict_title, footer_a);
     vm_graphic_flush_layer(layer_hdl, 1);
+}
+
+static void show_dict_message(const char *msg_utf8) {
+    wrap_utf8_to_dict_lines(msg_utf8);
+    g_dict_scroll = 0;
+    g_dict_mode = DICT_MODE_POPUP;
+    draw_dict_popup();
+}
+
+static void open_candidate_definition(int cand_idx) {
+    DictCandidate *c;
+    VMUINT nread = 0;
+    char raw_def[DICT_RAW_MAX];
+    int h, out_pos = 0;
+
+    if (cand_idx < 0 || cand_idx >= g_cand_count) {
+        return;
+    }
+    c = &g_cands[cand_idx];
+
+    vm_wstrncpy(g_dict_title, c->wword, 63);
+    g_dict_title[63] = 0;
+
+    if (g_f_dat < 0) {
+        VMWCHAR dat_path[100], fname[32];
+        vm_ascii_to_ucs2(fname, sizeof(fname), "Dict\\dict.dict");
+        create_auto_full_path_name(dat_path, fname);
+        g_f_dat = vm_file_open(dat_path, MODE_READ, TRUE);
+    }
+
+    if (g_f_dat < 0) {
+        show_dict_message("Missing dictionary file:\nDict\\dict.dict");
+        return;
+    }
+
+    raw_def[0] = '\0';
+    for (h = 0; h < c->def_count && out_pos < DICT_RAW_MAX - 32; h++) {
+        VMUINT avail;
+        VMUINT to_read;
+        if (h > 0) {
+            strcpy(&raw_def[out_pos], "\n---\n");
+            out_pos += 5;
+        }
+        avail = (VMUINT)(DICT_RAW_MAX - 1 - out_pos);
+        to_read = (c->lens[h] < avail) ? c->lens[h] : avail;
+        vm_file_seek(g_f_dat, (VMINT)c->offs[h], BASE_BEGIN);
+        vm_file_read(g_f_dat, &raw_def[out_pos], to_read, &nread);
+        out_pos += (int)nread;
+        raw_def[out_pos] = '\0';
+    }
+    strip_dict_markup(raw_def);
+    show_dict_message(raw_def);
 }
 
 static void lookup_selected_word(void) {
     ScreenWord *sw;
-    VMWCHAR idx_path[100], dat_path[100], fname[32];
-    VMFILE f_idx, f_dat;
-    VMUINT idx_sz = 0, nread = 0;
-    VMUINT32 offs[6], lens[6];
     char query_utf8[96];
-    char raw_def[DICT_RAW_MAX];
-    int n, hits, h, out_pos = 0;
+    char msg[160];
+    int n;
 
     if (g_scr_word_count <= 0 || g_scr_word_sel < 0 || g_scr_word_sel >= g_scr_word_count) {
         return;
@@ -849,54 +1044,37 @@ static void lookup_selected_word(void) {
 
     ucs2_to_utf8_clean(g_dict_title, n, query_utf8, sizeof(query_utf8));
 
-    vm_ascii_to_ucs2(fname, sizeof(fname), "Dict\\dict.idx");
-    create_auto_full_path_name(idx_path, fname);
-    vm_ascii_to_ucs2(fname, sizeof(fname), "Dict\\dict.dict");
-    create_auto_full_path_name(dat_path, fname);
-
-    f_idx = vm_file_open(idx_path, MODE_READ, TRUE);
-    f_dat = vm_file_open(dat_path, MODE_READ, TRUE);
-
-    if (f_idx < 0 || f_dat < 0) {
-        if (f_idx >= 0) vm_file_close(f_idx);
-        if (f_dat >= 0) vm_file_close(f_dat);
-        wrap_utf8_to_dict_lines("Missing dictionary files:\nDict\\dict.idx\nDict\\dict.dict");
-    } else {
-        vm_file_getfilesize(f_idx, &idx_sz);
-        hits = sd_lookup_german(f_idx, (VMINT)idx_sz, query_utf8, offs, lens, 6);
-        if (hits > 0) {
-            raw_def[0] = '\0';
-            for (h = 0; h < hits && out_pos < DICT_RAW_MAX - 32; h++) {
-                VMUINT avail = (VMUINT)(DICT_RAW_MAX - 1 - out_pos);
-                VMUINT to_read = (lens[h] < avail) ? lens[h] : avail;
-                if (h > 0) {
-                    strcpy(&raw_def[out_pos], "\n---\n");
-                    out_pos += 5;
-                    avail = (VMUINT)(DICT_RAW_MAX - 1 - out_pos);
-                    to_read = (lens[h] < avail) ? lens[h] : avail;
-                }
-                vm_file_seek(f_dat, (VMINT)offs[h], BASE_BEGIN);
-                vm_file_read(f_dat, &raw_def[out_pos], to_read, &nread);
-                out_pos += (int)nread;
-                raw_def[out_pos] = '\0';
-            }
-            strip_dict_markup(raw_def);
-            wrap_utf8_to_dict_lines(raw_def);
-        } else {
-            sprintf(raw_def, "Not found:\n\"%s\"", query_utf8);
-            wrap_utf8_to_dict_lines(raw_def);
+    if (g_f_idx < 0) {
+        VMWCHAR idx_path[100], fname[32];
+        vm_ascii_to_ucs2(fname, sizeof(fname), "Dict\\dict.idx");
+        create_auto_full_path_name(idx_path, fname);
+        g_f_idx = vm_file_open(idx_path, MODE_READ, TRUE);
+        if (g_f_idx >= 0) {
+            vm_file_getfilesize(g_f_idx, &g_idx_sz);
         }
-        vm_file_close(f_idx);
-        vm_file_close(f_dat);
     }
 
-    g_dict_scroll = 0;
-    g_dict_mode = 2;
-    draw_dict_popup();
+    if (g_f_idx < 0) {
+        g_cand_count = 0;
+        show_dict_message("Missing dictionary files:\nDict\\dict.idx\nDict\\dict.dict");
+        return;
+    }
+
+    sd_build_candidates(g_f_idx, (VMINT)g_idx_sz, query_utf8);
+
+    if (g_cand_count == 1) {
+        open_candidate_definition(0);
+    } else if (g_cand_count > 1) {
+        g_dict_mode = DICT_MODE_CANDIDATES;
+        draw_candidates_popup();
+    } else {
+        sprintf(msg, "Not found:\n\"%s\"", query_utf8);
+        show_dict_message(msg);
+    }
 }
 
 /*****************************************************************************
-- vm_main
+- Application Entry & System Events
  *****************************************************************************/
 void vm_main(void) {
     layer_hdl[0] = -1;
@@ -906,15 +1084,22 @@ void vm_main(void) {
     vm_reg_keyboard_callback(handle_keyevt);
     g_font_mode = 0;
     g_dark_mode = 1;
-    g_dict_mode = 0;
+    g_dict_mode = DICT_MODE_READ;
     checkFileExist();
-    vm_font_set_font_size(g_font_mode == 1 ? VM_LARGE_FONT : VM_SMALL_FONT);
+    apply_reader_font();
 }
 
-/*****************************************************************************
-- handle_sysevt
- *****************************************************************************/
+static void shutdown_cleanup(void) {
+    close_dict_files();
+    save_bookmark();
+    if (layer_hdl[0] != -1) {
+        vm_graphic_delete_layer(layer_hdl[0]);
+        layer_hdl[0] = -1;
+    }
+}
+
 void handle_sysevt(VMINT message, VMINT param) {
+    (void)param;
     switch (message) {
         case VM_MSG_CREATE:
         case VM_MSG_ACTIVE:
@@ -927,62 +1112,120 @@ void handle_sysevt(VMINT message, VMINT param) {
         case VM_MSG_PAINT:
             vm_switch_power_saving_mode(turn_off_mode);
 
-            if (trigeris1 == 1) { trigeris2 = 1; }
-            if (trigeris == 0) { trigeris1 = 1; }
+            if (trigeris1 == 1) {
+                trigeris2 = 1;
+            }
+            if (trigeris == 0) {
+                trigeris1 = 1;
+            }
             if (trigeris2 == 1) {
-                save_bookmark();
+                shutdown_cleanup();
                 vm_exit_app();
             }
 
-            if (g_dict_mode == 2) {
+            if (g_dict_mode == DICT_MODE_CANDIDATES) {
+                draw_candidates_popup();
+            } else if (g_dict_mode == DICT_MODE_POPUP) {
                 draw_dict_popup();
             } else {
-                vm_font_set_font_size(g_font_mode == 1 ? VM_LARGE_FONT : VM_SMALL_FONT);
+                apply_reader_font();
                 dynamicPosition = pageStartPos;
                 mre_read_file_display(file_pathw);
             }
             break;
 
         case VM_MSG_INACTIVE:
-            save_bookmark();
             vm_switch_power_saving_mode(turn_on_mode);
-            if (layer_hdl[0] != -1) {
-                vm_graphic_delete_layer(layer_hdl[0]);
-                layer_hdl[0] = -1;
-            }
+            shutdown_cleanup();
             break;
 
         case VM_MSG_QUIT:
-            save_bookmark();
-            if (layer_hdl[0] != -1) {
-                vm_graphic_delete_layer(layer_hdl[0]);
-                layer_hdl[0] = -1;
-            }
+            shutdown_cleanup();
             break;
     }
 }
 
 /*****************************************************************************
-- handle_keyevt
+- Keypad Input Handling
  *****************************************************************************/
+static void exit_dict_to_reader(void) {
+    g_dict_mode = DICT_MODE_READ;
+    fromArrToDisplay();
+}
+
+static void show_info_overlay(void) {
+    VMCHAR buf_a[101];
+    VMWCHAR buf_w[101];
+    int percentData = 0;
+
+    if (lapu_kiekis < 1) {
+        lapu_kiekis = 1;
+    }
+    if (pageCounter > lapu_kiekis) {
+        lapu_kiekis = pageCounter;
+    }
+
+    vertical_scrolling_ucs2_text(file_pathw);
+
+    sprintf(buf_a, "Page # %d of %d", pageCounter + plusPage, lapu_kiekis + plusPage);
+    vm_ascii_to_ucs2(buf_w, (strlen(buf_a) + 1) * 2, buf_a);
+    vertical_scrolling_ucs2_text(buf_w);
+
+    if (endFlPosition > 0) {
+        percentData = (dynamicPosition * 100) / endFlPosition;
+    }
+    if (dynamicPosition >= endFlPosition) {
+        percentData = 100;
+    }
+
+    sprintf(buf_a, "Percent: %d%%", percentData);
+    vm_ascii_to_ucs2(buf_w, (strlen(buf_a) + 1) * 2, buf_a);
+    vertical_scrolling_ucs2_text(buf_w);
+
+    sprintf(buf_a, "Font (*): %s", g_font_mode == 1 ? "Large" : "Normal");
+    vm_ascii_to_ucs2(buf_w, (strlen(buf_a) + 1) * 2, buf_a);
+    vertical_scrolling_ucs2_text(buf_w);
+
+    sprintf(buf_a, "Theme (#): %s", g_dark_mode ? "Dark" : "Light");
+    vm_ascii_to_ucs2(buf_w, (strlen(buf_a) + 1) * 2, buf_a);
+    vertical_scrolling_ucs2_text(buf_w);
+
+    filledDsplByLines = 0;
+}
+
 void handle_keyevt(VMINT event, VMINT keycode) {
     VMWCHAR *FILE_PATH = NULL;
-    VMCHAR cPageCnter[101] = {0};
-    VMWCHAR cPageCnterX[101];
-    VMCHAR cpercentPosition[101] = {0};
-    VMWCHAR cpercentPositionX[101];
-    VMCHAR cFontInfo[101] = {0};
-    VMWCHAR cFontInfoX[101];
-    VMCHAR cThemeInfo[101] = {0};
-    VMWCHAR cThemeInfoX[101];
-    int percentData = 0;
 
     if (event != VM_KEY_EVENT_UP) {
         return;
     }
 
+    /* -------- Mode 3: Dictionary Candidate List -------- */
+    if (g_dict_mode == DICT_MODE_CANDIDATES) {
+        if (keycode == VM_KEY_DOWN || keycode == VM_KEY_NUM8) {
+            if (g_cand_sel + 1 < g_cand_count) {
+                g_cand_sel++;
+                draw_candidates_popup();
+            }
+        } else if (keycode == VM_KEY_UP || keycode == VM_KEY_NUM2) {
+            if (g_cand_sel > 0) {
+                g_cand_sel--;
+                draw_candidates_popup();
+            }
+        } else if (keycode == VM_KEY_OK || keycode == VM_KEY_NUM5 ||
+                   keycode == VM_KEY_RIGHT || keycode == VM_KEY_NUM6) {
+            open_candidate_definition(g_cand_sel);
+        } else if (keycode == VM_KEY_LEFT || keycode == VM_KEY_NUM4) {
+            g_dict_mode = DICT_MODE_SELECT;
+            fromArrToDisplay();
+        } else if (keycode == VM_KEY_NUM0 || keycode == VM_KEY_RIGHT_SOFTKEY) {
+            exit_dict_to_reader();
+        }
+        return;
+    }
+
     /* -------- Mode 2: Dictionary Definition Popup -------- */
-    if (g_dict_mode == 2) {
+    if (g_dict_mode == DICT_MODE_POPUP) {
         if (keycode == VM_KEY_DOWN || keycode == VM_KEY_NUM8) {
             if (g_dict_scroll + 1 < g_dict_line_count) {
                 g_dict_scroll++;
@@ -995,20 +1238,23 @@ void handle_keyevt(VMINT event, VMINT keycode) {
             }
         } else if (keycode == VM_KEY_OK || keycode == VM_KEY_NUM5 ||
                    keycode == VM_KEY_LEFT || keycode == VM_KEY_NUM4) {
-            g_dict_mode = 1;
-            fromArrToDisplay();
+            if (g_cand_count > 1) {
+                g_dict_mode = DICT_MODE_CANDIDATES;
+                draw_candidates_popup();
+            } else {
+                g_dict_mode = DICT_MODE_SELECT;
+                fromArrToDisplay();
+            }
         } else if (keycode == VM_KEY_NUM0 || keycode == VM_KEY_RIGHT_SOFTKEY) {
-            g_dict_mode = 0;
-            fromArrToDisplay();
+            exit_dict_to_reader();
         }
         return;
     }
 
     /* -------- Mode 1: On-Page Word Selection Cursor -------- */
-    if (g_dict_mode == 1) {
+    if (g_dict_mode == DICT_MODE_SELECT) {
         if (keycode == VM_KEY_NUM0 || keycode == VM_KEY_RIGHT_SOFTKEY) {
-            g_dict_mode = 0;
-            fromArrToDisplay();
+            exit_dict_to_reader();
         } else if (keycode == VM_KEY_LEFT || keycode == VM_KEY_NUM4) {
             if (g_scr_word_sel > 0) {
                 g_scr_word_sel--;
@@ -1033,232 +1279,132 @@ void handle_keyevt(VMINT event, VMINT keycode) {
 
     /* -------- Mode 0: Normal Reading Mode -------- */
 
-    /* Exit app */
     if (keycode == VM_KEY_RIGHT_SOFTKEY) {
-        save_bookmark();
-        if (layer_hdl[0] != -1) {
-            vm_graphic_delete_layer(layer_hdl[0]);
-            layer_hdl[0] = -1;
-        }
+        shutdown_cleanup();
         vm_exit_app();
         return;
     }
 
-    /* Open file selector (Left Softkey OR Num 3) */
     if (keycode == VM_KEY_LEFT_SOFTKEY || keycode == VM_KEY_NUM3) {
         save_bookmark();
         vm_selector_run(0, FILE_PATH, file);
         return;
     }
 
-    /* '0' or 'OK': Enter Word Lookup Mode on current page */
     if (keycode == VM_KEY_NUM0 || keycode == VM_KEY_OK) {
         if (g_scr_word_count > 0) {
             g_scr_word_sel = 0;
-            g_dict_mode = 1;
+            g_dict_mode = DICT_MODE_SELECT;
             fromArrToDisplay();
         }
         return;
     }
 
-    /* '*' (STAR): Toggle Font Size between Normal and Large */
     if (keycode == VM_KEY_STAR) {
-        g_font_mode = (g_font_mode == 0) ? 1 : 0;
-        vm_font_set_font_size(g_font_mode == 1 ? VM_LARGE_FONT : VM_SMALL_FONT);
-
+        g_font_mode = !g_font_mode;
+        apply_reader_font();
         lapu_kiekis = 0;
         simbl_kiek_pirm_lape = 0;
-        dynamicPosition = pageStartPos;
-        mre_read_file_display(file_pathw);
-        save_bookmark();
+        navigate_to_page(pageStartPos, pageCounter, 0, 1);
         return;
     }
 
-    /* '#' (POUND): Toggle Dark Mode (default) / Light Mode */
     if (keycode == VM_KEY_POUND) {
-        g_dark_mode = g_dark_mode ? 0 : 1;
+        g_dark_mode = !g_dark_mode;
         fromArrToDisplay();
         save_bookmark();
         return;
     }
 
-    /* DOWN: Next Page */
     if (keycode == VM_KEY_DOWN) {
         if (dynamicPosition < endFlPosition) {
-            if (pageHistoryCount < MAX_PAGE_HISTORY) {
-                pageHistory[pageHistoryCount++] = pageStartPos;
-            }
-            pageStartPos = dynamicPosition;
-            pageCounter++;
-            mre_read_file_display(file_pathw);
             g_unsaved_turns++;
-            if (g_unsaved_turns >= 5 || dynamicPosition >= endFlPosition) {
-                save_bookmark();
-            }
+            navigate_to_page(dynamicPosition, pageCounter + 1, 1,
+                             (g_unsaved_turns >= 5 || dynamicPosition >= endFlPosition));
         }
         return;
     }
 
-    /* UP: Previous Page */
     if (keycode == VM_KEY_UP) {
         if (pageHistoryCount > 0) {
-            pageStartPos = pageHistory[--pageHistoryCount];
-            if (pageCounter > 1) pageCounter--;
-            dynamicPosition = pageStartPos;
-            mre_read_file_display(file_pathw);
             g_unsaved_turns++;
-            if (g_unsaved_turns >= 5) {
-                save_bookmark();
-            }
+            navigate_to_page(pageHistory[--pageHistoryCount], pageCounter - 1, 0,
+                             (g_unsaved_turns >= 5));
         } else if (pageStartPos > 0) {
-            int step = (simbl_kiek_pirm_lape > 0) ? simbl_kiek_pirm_lape : 380;
-            pageStartPos = find_prev_page_offset(pageStartPos, step);
-            if (pageStartPos == 0) {
-                pageCounter = 1;
-            } else if (pageCounter > 1) {
-                pageCounter--;
-            }
-            dynamicPosition = pageStartPos;
-            mre_read_file_display(file_pathw);
-            save_bookmark();
+            int prev = find_prev_page_offset(pageStartPos, get_page_step_bytes());
+            navigate_to_page(prev, (prev == 0) ? 1 : (pageCounter - 1), 0, 1);
         }
         return;
     }
 
-    /* NUM 1: Show Page / Percentage / Font / Theme Info */
     if (keycode == VM_KEY_NUM1) {
-        if (lapu_kiekis < 1) { lapu_kiekis = 1; }
-        if (pageCounter > lapu_kiekis) { lapu_kiekis = pageCounter; }
-
-        vertical_scrolling_ucs2_text(file_pathw);
-
-        sprintf(cPageCnter, "Page # %d of %d", pageCounter + plusPage, lapu_kiekis + plusPage);
-        vm_ascii_to_ucs2(cPageCnterX, (strlen(cPageCnter) + 1) * 2, cPageCnter);
-        vertical_scrolling_ucs2_text(cPageCnterX);
-
-        if (endFlPosition > 0) {
-            percentData = (dynamicPosition * 100) / endFlPosition;
-        }
-        if (dynamicPosition >= endFlPosition) { percentData = 100; }
-
-        sprintf(cpercentPosition, "Percent: %d%%", percentData);
-        vm_ascii_to_ucs2(cpercentPositionX, (strlen(cpercentPosition) + 1) * 2, cpercentPosition);
-        vertical_scrolling_ucs2_text(cpercentPositionX);
-
-        sprintf(cFontInfo, "Font (*): %s", g_font_mode == 1 ? "Large" : "Normal");
-        vm_ascii_to_ucs2(cFontInfoX, (strlen(cFontInfo) + 1) * 2, cFontInfo);
-        vertical_scrolling_ucs2_text(cFontInfoX);
-
-        sprintf(cThemeInfo, "Theme (#): %s", g_dark_mode ? "Dark" : "Light");
-        vm_ascii_to_ucs2(cThemeInfoX, (strlen(cThemeInfo) + 1) * 2, cThemeInfo);
-        vertical_scrolling_ucs2_text(cThemeInfoX);
-
-        filledDsplByLines = 0;
+        show_info_overlay();
         return;
     }
 
-    /* NUM 7: Jump to Start of File */
     if (keycode == VM_KEY_NUM7) {
         pageHistoryCount = 0;
-        pageStartPos = 0;
-        dynamicPosition = 0;
-        pageCounter = 1;
-        mre_read_file_display(file_pathw);
-        save_bookmark();
+        navigate_to_page(0, 1, 0, 1);
         return;
     }
 
-    /* NUM 9: Jump to End of File */
     if (keycode == VM_KEY_NUM9) {
-        int step = (simbl_kiek_pirm_lape > 0) ? simbl_kiek_pirm_lape : 380;
+        int step = get_page_step_bytes();
         if (endFlPosition > step) {
-            if (pageHistoryCount < MAX_PAGE_HISTORY) {
-                pageHistory[pageHistoryCount++] = pageStartPos;
-            }
-            pageStartPos = endFlPosition - step;
-            dynamicPosition = pageStartPos;
-            if (lapu_kiekis > 0) pageCounter = lapu_kiekis;
-            mre_read_file_display(file_pathw);
-            save_bookmark();
+            navigate_to_page(endFlPosition - step,
+                             (lapu_kiekis > 0) ? lapu_kiekis : pageCounter, 1, 1);
         }
         return;
     }
 
-    /* NUM 5: Jump Forward ~5 Pages */
     if (keycode == VM_KEY_NUM5) {
-        int step = (simbl_kiek_pirm_lape > 0) ? simbl_kiek_pirm_lape : 380;
-        int target = pageStartPos + (step * 5);
+        int step = get_page_step_bytes();
         if (endFlPosition > step) {
-            if (pageHistoryCount < MAX_PAGE_HISTORY) {
-                pageHistory[pageHistoryCount++] = pageStartPos;
-            }
+            int target = pageStartPos + (step * 5);
+            int next_pg = pageCounter + 5;
             if (target >= endFlPosition - step) {
                 target = endFlPosition - step;
-                if (lapu_kiekis > 0) pageCounter = lapu_kiekis;
-            } else {
-                pageCounter += 5;
+                if (lapu_kiekis > 0) {
+                    next_pg = lapu_kiekis;
+                }
             }
-            pageStartPos = target;
-            dynamicPosition = target;
-            mre_read_file_display(file_pathw);
-            save_bookmark();
+            navigate_to_page(target, next_pg, 1, 1);
         }
         return;
     }
 
-    /* NUM 4: Jump Backward ~10% */
     if (keycode == VM_KEY_NUM4) {
         int jump_bytes = endFlPosition / 10;
         if (jump_bytes > 0 && pageStartPos > 0) {
             int target = pageStartPos - jump_bytes;
-            if (pageHistoryCount < MAX_PAGE_HISTORY) {
-                pageHistory[pageHistoryCount++] = pageStartPos;
-            }
-            if (target <= 0) {
-                target = 0;
-                pageCounter = 1;
-            } else {
-                int jump_pages = (lapu_kiekis > 0) ? (lapu_kiekis / 10) : 1;
-                if (jump_pages < 1) jump_pages = 1;
-                pageCounter -= jump_pages;
-                if (pageCounter < 1) pageCounter = 1;
-            }
-            pageStartPos = target;
-            dynamicPosition = target;
-            mre_read_file_display(file_pathw);
-            save_bookmark();
+            int jump_pages = (lapu_kiekis > 10) ? (lapu_kiekis / 10) : 1;
+            int next_pg = (target <= 0) ? 1 : (pageCounter - jump_pages);
+            navigate_to_page((target < 0) ? 0 : target, next_pg, 1, 1);
         }
         return;
     }
 
-    /* NUM 6: Jump Forward ~10% */
     if (keycode == VM_KEY_NUM6) {
         int jump_bytes = endFlPosition / 10;
-        int step = (simbl_kiek_pirm_lape > 0) ? simbl_kiek_pirm_lape : 380;
+        int step = get_page_step_bytes();
         if (jump_bytes > 0 && endFlPosition > step) {
             int target = pageStartPos + jump_bytes;
-            if (pageHistoryCount < MAX_PAGE_HISTORY) {
-                pageHistory[pageHistoryCount++] = pageStartPos;
-            }
+            int jump_pages = (lapu_kiekis > 10) ? (lapu_kiekis / 10) : 1;
+            int next_pg = pageCounter + jump_pages;
             if (target >= endFlPosition - step) {
                 target = endFlPosition - step;
-                if (lapu_kiekis > 0) pageCounter = lapu_kiekis;
-            } else {
-                int jump_pages = (lapu_kiekis > 0) ? (lapu_kiekis / 10) : 1;
-                if (jump_pages < 1) jump_pages = 1;
-                pageCounter += jump_pages;
+                if (lapu_kiekis > 0) {
+                    next_pg = lapu_kiekis;
+                }
             }
-            pageStartPos = target;
-            dynamicPosition = target;
-            mre_read_file_display(file_pathw);
-            save_bookmark();
+            navigate_to_page(target, next_pg, 1, 1);
         }
         return;
     }
 }
 
 /*****************************************************************************
-- file: Callback when user selects a text file (restores saved page if seen before)
+- File Selection & Page Rendering
  *****************************************************************************/
 VMINT file(VMWCHAR *FILE_PATH, VMINT wlen) {
     (void)wlen;
@@ -1266,7 +1412,7 @@ VMINT file(VMWCHAR *FILE_PATH, VMINT wlen) {
     trigeris1 = 0;
     trigeris2 = 0;
     filledDsplByLines = 0;
-    g_dict_mode = 0;
+    g_dict_mode = DICT_MODE_READ;
 
     if (!load_bookmark_for_path(FILE_PATH)) {
         vm_wstrcpy(file_pathw, FILE_PATH);
@@ -1289,9 +1435,6 @@ VMINT file(VMWCHAR *FILE_PATH, VMINT wlen) {
     return 0;
 }
 
-/*****************************************************************************
-- mre_read_file_display: Reads one screenful with clean whole-word wrapping
- *****************************************************************************/
 VMINT mre_read_file_display(VMWSTR path) {
     VMUINT nread = 0;
     char chunk[1024];
@@ -1303,8 +1446,7 @@ VMINT mre_read_file_display(VMWSTR path) {
     VMWCHAR ucs2_buf[MAX_LINE_CHARS + 4];
     char line_utf8[256];
 
-    vm_font_set_font_size(g_font_mode == 1 ? VM_LARGE_FONT : VM_SMALL_FONT);
-
+    apply_reader_font();
     memset(oneDisplay, 0, sizeof(oneDisplay));
     currentLineCount = 0;
     plusPage = 0;
@@ -1334,7 +1476,6 @@ VMINT mre_read_file_display(VMWSTR path) {
         while (cur < chunk_len) {
             unsigned char ch = (unsigned char)chunk[cur];
             int clen;
-            int cand_bytes;
 
             if (ch == '\r') {
                 cur++;
@@ -1346,12 +1487,7 @@ VMINT mre_read_file_display(VMWSTR path) {
             }
 
             clen = utf8_char_bytes(ch);
-            if (cur + clen > chunk_len) {
-                break;
-            }
-
-            cand_bytes = (cur + clen) - line_start;
-            if (cand_bytes >= (int)sizeof(line_utf8) - 2) {
+            if (cur + clen > chunk_len || ((cur + clen) - line_start) >= (int)sizeof(line_utf8) - 2) {
                 break;
             }
 
@@ -1363,9 +1499,7 @@ VMINT mre_read_file_display(VMWSTR path) {
             }
             line_utf8[out_j] = '\0';
 
-            memset(ucs2_buf, 0, sizeof(ucs2_buf));
-            vm_chset_convert(VM_CHSET_UTF8, VM_CHSET_UCS2, line_utf8, (VMCHAR *)ucs2_buf, sizeof(ucs2_buf) - 2);
-
+            utf8_to_ucs2_buf(line_utf8, ucs2_buf, sizeof(ucs2_buf));
             if (vm_graphic_get_string_width(ucs2_buf) > max_w) {
                 break;
             }
@@ -1387,24 +1521,21 @@ VMINT mre_read_file_display(VMWSTR path) {
         } else if (cur >= chunk_len) {
             line_end = chunk_len;
             next_idx = chunk_len;
-        } else {
-            if (last_space_idx > line_start) {
-                line_end = last_space_idx;
-                next_idx = last_space_idx;
-                while (line_end > line_start && (chunk[line_end - 1] == ' ' || chunk[line_end - 1] == '\t')) {
-                    line_end--;
-                }
-                while (next_idx < chunk_len && (chunk[next_idx] == ' ' || chunk[next_idx] == '\t')) {
-                    next_idx++;
-                }
-            } else if (last_fit_idx > line_start) {
-                line_end = last_fit_idx;
-                next_idx = last_fit_idx;
-            } else {
-                int clen = utf8_char_bytes((unsigned char)chunk[line_start]);
-                line_end = line_start + clen;
-                next_idx = line_end;
+        } else if (last_space_idx > line_start) {
+            line_end = last_space_idx;
+            next_idx = last_space_idx;
+            while (line_end > line_start && (chunk[line_end - 1] == ' ' || chunk[line_end - 1] == '\t')) {
+                line_end--;
             }
+            while (next_idx < chunk_len && (chunk[next_idx] == ' ' || chunk[next_idx] == '\t')) {
+                next_idx++;
+            }
+        } else if (last_fit_idx > line_start) {
+            line_end = last_fit_idx;
+            next_idx = last_fit_idx;
+        } else {
+            line_end = line_start + utf8_char_bytes((unsigned char)chunk[line_start]);
+            next_idx = line_end;
         }
 
         out_j = 0;
@@ -1415,9 +1546,8 @@ VMINT mre_read_file_display(VMWSTR path) {
         }
         line_utf8[out_j] = '\0';
 
-        memset(ucs2_buf, 0, sizeof(ucs2_buf));
         if (out_j > 0) {
-            vm_chset_convert(VM_CHSET_UTF8, VM_CHSET_UCS2, line_utf8, (VMCHAR *)ucs2_buf, sizeof(ucs2_buf) - 2);
+            utf8_to_ucs2_buf(line_utf8, ucs2_buf, sizeof(ucs2_buf));
             vm_wstrncpy(oneDisplay[currentLineCount], ucs2_buf, MAX_LINE_CHARS - 1);
             oneDisplay[currentLineCount][MAX_LINE_CHARS - 1] = 0;
         } else {
@@ -1438,12 +1568,8 @@ VMINT mre_read_file_display(VMWSTR path) {
         if (bytes_on_page > 0 && simbl_kiek_pirm_lape == 0) {
             simbl_kiek_pirm_lape = bytes_on_page;
         }
-
         if (lapu_kiekis == 0 && bytes_on_page > 0 && endFlPosition > 0) {
-            lapu_kiekis = endFlPosition / bytes_on_page;
-            if ((endFlPosition % bytes_on_page) != 0) {
-                lapu_kiekis++;
-            }
+            lapu_kiekis = (endFlPosition + bytes_on_page - 1) / bytes_on_page;
         }
     }
 
@@ -1452,9 +1578,6 @@ VMINT mre_read_file_display(VMWSTR path) {
     return 0;
 }
 
-/*****************************************************************************
-- vertical_scrolling_ucs2_text: Used for the Page/Percent/Font/Theme info overlay
- *****************************************************************************/
 void vertical_scrolling_ucs2_text(VMWSTR ucs2_string) {
     int line_h = get_line_height();
     int top_pad = 0;
@@ -1469,9 +1592,6 @@ void vertical_scrolling_ucs2_text(VMWSTR ucs2_string) {
     filledDsplByLines += line_h;
 }
 
-/*****************************************************************************
-- checkFileExist: Auto-resume most recent book first, or fall back to default/picker
- *****************************************************************************/
 void checkFileExist(void) {
     VMWCHAR appName[100];
 
@@ -1495,9 +1615,6 @@ void checkFileExist(void) {
     }
 }
 
-/*****************************************************************************
-- mre_draw_black_rectangle: Fills screen with active theme background
- *****************************************************************************/
 void mre_draw_black_rectangle(void) {
     VMUINT16 bg = get_bg_color();
     filledDsplByLines = 0;
@@ -1505,9 +1622,6 @@ void mre_draw_black_rectangle(void) {
     vm_graphic_flush_layer(layer_hdl, 1);
 }
 
-/*****************************************************************************
-- create_app_txt_filename
- *****************************************************************************/
 void create_app_txt_filename(VMWSTR text) {
     VMWCHAR fullPath[100];
     VMWCHAR appName[100];
@@ -1520,9 +1634,6 @@ void create_app_txt_filename(VMWSTR text) {
     vm_wstrcat(text, wfile_extension);
 }
 
-/*****************************************************************************
-- create_auto_full_path_name
- *****************************************************************************/
 void create_auto_full_path_name(VMWSTR result, VMWSTR fname) {
     VMINT drv;
     VMCHAR fAutoFileName[100];
@@ -1538,9 +1649,6 @@ void create_auto_full_path_name(VMWSTR result, VMWSTR fname) {
     vm_wstrcpy(result, wAutoFileName);
 }
 
-/*****************************************************************************
-- fromArrToDisplay: Renders wrapped lines + word highlight + bottom tracker
- *****************************************************************************/
 void fromArrToDisplay(void) {
     VMINT curr_y = MARGIN_TOP;
     VMINT line_h = get_line_height();
@@ -1557,25 +1665,18 @@ void fromArrToDisplay(void) {
     VMINT pct_w;
     int i;
 
-    vm_font_set_font_size(g_font_mode == 1 ? VM_LARGE_FONT : VM_SMALL_FONT);
+    apply_reader_font();
     vm_graphic_fill_rect(buffer, MRE_SCREEN_START_X, MRE_SCREEN_START_Y, My_screen_width, My_screen_height, bg, bg);
 
     for (i = 0; i < currentLineCount; i++) {
         if (oneDisplay[i][0] != 0) {
-            if (line_has_arabic(oneDisplay[i])) {
-                VMINT line_w = vm_graphic_get_string_width(oneDisplay[i]);
-                VMINT rx = My_screen_width - MARGIN_RIGHT - line_w;
-                if (rx < MARGIN_LEFT) rx = MARGIN_LEFT;
-                vm_graphic_textout(buffer, rx, curr_y, oneDisplay[i], wstrlen(oneDisplay[i]), fg);
-            } else {
-                vm_graphic_textout(buffer, MARGIN_LEFT, curr_y, oneDisplay[i], wstrlen(oneDisplay[i]), fg);
-            }
+            draw_aligned_line(curr_y, oneDisplay[i], fg);
         }
         curr_y += line_h;
     }
 
     /* Highlight active word when in Word Select Mode */
-    if (g_dict_mode == 1 && g_scr_word_count > 0 &&
+    if (g_dict_mode == DICT_MODE_SELECT && g_scr_word_count > 0 &&
         g_scr_word_sel >= 0 && g_scr_word_sel < g_scr_word_count) {
         ScreenWord *sw = &g_scr_words[g_scr_word_sel];
         VMWCHAR sel_w[MAX_LINE_CHARS + 2];
@@ -1587,7 +1688,7 @@ void fromArrToDisplay(void) {
         vm_graphic_textout(buffer, sw->x, wy, sel_w, sw->len, bg);
     }
 
-    /* Compact bottom footer using smallest system font (VM_SMALL_FONT) */
+    /* Compact bottom footer */
     if (endFlPosition > 0) {
         total_pages = (lapu_kiekis > 0) ? lapu_kiekis : 1;
         if (pageCounter > total_pages) {
@@ -1606,7 +1707,7 @@ void fromArrToDisplay(void) {
         }
         footer_y = My_screen_height - small_h - 4;
 
-        if (g_dict_mode == 1) {
+        if (g_dict_mode == DICT_MODE_SELECT) {
             sprintf(footer_ascii, "OK:Define  0:Read");
         } else {
             sprintf(footer_ascii, "%d/%d", pageCounter, total_pages);
@@ -1619,8 +1720,7 @@ void fromArrToDisplay(void) {
         pct_w = vm_graphic_get_string_width(pct_ucs2);
         vm_graphic_textout(buffer, My_screen_width - MARGIN_RIGHT - pct_w, footer_y, pct_ucs2, wstrlen(pct_ucs2), fg);
 
-        /* Restore active reading font */
-        vm_font_set_font_size(g_font_mode == 1 ? VM_LARGE_FONT : VM_SMALL_FONT);
+        apply_reader_font();
 
         /* Subtle 1px bottom-edge reading progress bar */
         {
@@ -1634,9 +1734,6 @@ void fromArrToDisplay(void) {
     vm_graphic_flush_layer(layer_hdl, 1);
 }
 
-/*****************************************************************************
-- draw_ucs2_text1
- *****************************************************************************/
 void draw_ucs2_text1(void) {
     VMCHAR text3[100] = "Loading...";
     VMWCHAR text1[100];
