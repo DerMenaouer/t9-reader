@@ -16,9 +16,21 @@ A lightweight, offline UTF-8 plain-text (.txt) book reader with an integrated St
 
 ## Screenshots
 
-| Reading View, Word Cursor and Offline Dictionary Popup |
-| :---: |
-| ![Reading View](reading.png) |
+<table>
+  <tr>
+    <td align="center"><sub>Night Mode (warm)</sub><br><a href="images/1.jpg"><img src="images/1.jpg" width="150" alt="1"></a></td>
+    <td align="center"><sub>Dark Mode</sub><br><a href="images/2.jpg"><img src="images/2.jpg" width="150" alt="2"></a></td>
+    <td align="center"><sub>Light Mode</sub><br><a href="images/3.jpg"><img src="images/3.jpg" width="150" alt="3"></a></td>
+    <td align="center"><sub>Word Select Mode</sub><br><a href="images/4.jpg"><img src="images/4.jpg" width="150" alt="4"></a></td>
+    <td align="center"><sub>Dictionary List Mode</sub><br><a href="images/5.jpg"><img src="images/5.jpg" width="150" alt="5"></a></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Dictionary Popup Mode</sub><br><a href="images/6.jpg"><img src="images/6.jpg" width="150" alt="6"></a></td>
+    <td align="center"><sub>Large Font</sub><br><a href="images/7.jpg"><img src="images/7.jpg" width="150" alt="7"></a></td>
+    <td align="center"><sub>Dark Reading Mode</sub><br><a href="images/8.jpg"><img src="images/8.jpg" width="150" alt="8"></a></td>
+    <td align="center"><sub>Light Reading Mode</sub><br><a href="images/9.jpg"><img src="images/9.jpg" width="150" alt="9"></a></td>
+  </tr>
+</table>
 
 ## Screen Size & Target Platform
 - **Tested Devices:** Nokia 210, Nokia 6300 (MediaTek Series 30+ MRE devices)
