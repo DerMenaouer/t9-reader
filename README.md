@@ -64,6 +64,8 @@ E:\
 | **Right** or **6** | Next word |
 | **Up** or **2** | Jump cursor up (~4 words) |
 | **Down** or **8** | Jump cursor down (~4 words) |
+| **1/3** | Expand selection **1 letter left/right** (beginning/end) |
+| **7/9** | Shrink selection **1 letter left/right** (beginning/end) |
 | **OK** or **5** | Look up highlighted word (opens **Candidate List** if multiple matches exist, or **Dictionary Popup** directly for a single match) |
 | **0** or **Right Softkey** | Exit back to reading mode |
 
