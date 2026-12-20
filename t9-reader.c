@@ -521,9 +521,70 @@ static int is_ucs2_letter(VMWCHAR ch) {
     return 0;
 }
 
+static void update_screen_word_metrics(ScreenWord *sw) {
+    VMWCHAR tmp[MAX_LINE_CHARS + 2];
+    int line_len = vm_wstrlen(oneDisplay[sw->row]);
+
+    if (sw->col_start < 0) {
+        sw->col_start = 0;
+    }
+    if (sw->col_start >= line_len) {
+        sw->col_start = (line_len > 0) ? (line_len - 1) : 0;
+    }
+    if (sw->len < 1) {
+        sw->len = 1;
+    }
+    if (sw->col_start + sw->len > line_len) {
+        sw->len = line_len - sw->col_start;
+    }
+
+    apply_reader_font();
+    if (sw->col_start > 0) {
+        vm_wstrncpy(tmp, oneDisplay[sw->row], sw->col_start);
+        tmp[sw->col_start] = 0;
+        sw->x = MARGIN_LEFT + vm_graphic_get_string_width(tmp);
+    } else {
+        sw->x = MARGIN_LEFT;
+    }
+
+    vm_wstrncpy(tmp, &oneDisplay[sw->row][sw->col_start], sw->len);
+    tmp[sw->len] = 0;
+    sw->w = vm_graphic_get_string_width(tmp);
+}
+
+static void adjust_selected_word(int d_start, int d_end) {
+    ScreenWord *sw;
+    int line_len;
+    int new_start;
+    int new_end;
+
+    if (g_scr_word_count <= 0 || g_scr_word_sel < 0 || g_scr_word_sel >= g_scr_word_count) {
+        return;
+    }
+
+    sw = &g_scr_words[g_scr_word_sel];
+    line_len = vm_wstrlen(oneDisplay[sw->row]);
+    new_start = sw->col_start + d_start;
+    new_end = sw->col_start + sw->len + d_end;
+
+    if (new_start < 0) {
+        new_start = 0;
+    }
+    if (new_end > line_len) {
+        new_end = line_len;
+    }
+    if ((new_end - new_start) < 1) {
+        return;
+    }
+
+    sw->col_start = new_start;
+    sw->len = new_end - new_start;
+    update_screen_word_metrics(sw);
+    fromArrToDisplay();
+}
+
 static void build_screen_words(void) {
     int r, c, len;
-    VMWCHAR tmp[MAX_LINE_CHARS + 2];
 
     apply_reader_font();
     g_scr_word_count = 0;
@@ -550,18 +611,7 @@ static void build_screen_words(void) {
                 sw->row = r;
                 sw->col_start = start;
                 sw->len = wlen;
-
-                if (start > 0) {
-                    vm_wstrncpy(tmp, oneDisplay[r], start);
-                    tmp[start] = 0;
-                    sw->x = MARGIN_LEFT + vm_graphic_get_string_width(tmp);
-                } else {
-                    sw->x = MARGIN_LEFT;
-                }
-
-                vm_wstrncpy(tmp, &oneDisplay[r][start], wlen);
-                tmp[wlen] = 0;
-                sw->w = vm_graphic_get_string_width(tmp);
+                update_screen_word_metrics(sw);
             }
         }
     }
@@ -1276,20 +1326,32 @@ void handle_keyevt(VMINT event, VMINT keycode) {
     if (g_dict_mode == DICT_MODE_SELECT) {
         if (keycode == VM_KEY_NUM0 || keycode == VM_KEY_RIGHT_SOFTKEY) {
             exit_dict_to_reader();
+        } else if (keycode == VM_KEY_NUM1) {
+            adjust_selected_word(-1, 0);
+        } else if (keycode == VM_KEY_NUM3) {
+            adjust_selected_word(0, 1);
+        } else if (keycode == VM_KEY_NUM7) {
+            adjust_selected_word(1, 0);
+        } else if (keycode == VM_KEY_NUM9) {
+            adjust_selected_word(0, -1);
         } else if (keycode == VM_KEY_LEFT || keycode == VM_KEY_NUM4) {
             if (g_scr_word_sel > 0) {
+                build_screen_words();
                 g_scr_word_sel--;
                 fromArrToDisplay();
             }
         } else if (keycode == VM_KEY_RIGHT || keycode == VM_KEY_NUM6) {
             if (g_scr_word_sel + 1 < g_scr_word_count) {
+                build_screen_words();
                 g_scr_word_sel++;
                 fromArrToDisplay();
             }
         } else if (keycode == VM_KEY_UP || keycode == VM_KEY_NUM2) {
+            build_screen_words();
             g_scr_word_sel = (g_scr_word_sel >= 4) ? (g_scr_word_sel - 4) : 0;
             fromArrToDisplay();
         } else if (keycode == VM_KEY_DOWN || keycode == VM_KEY_NUM8) {
+            build_screen_words();
             g_scr_word_sel = (g_scr_word_sel + 4 < g_scr_word_count) ? (g_scr_word_sel + 4) : (g_scr_word_count - 1);
             fromArrToDisplay();
         } else if (keycode == VM_KEY_OK || keycode == VM_KEY_NUM5) {
@@ -1314,6 +1376,7 @@ void handle_keyevt(VMINT event, VMINT keycode) {
 
     if (keycode == VM_KEY_NUM0 || keycode == VM_KEY_OK) {
         if (g_scr_word_count > 0) {
+            build_screen_words();
             g_scr_word_sel = 0;
             g_dict_mode = DICT_MODE_SELECT;
             fromArrToDisplay();
@@ -1729,7 +1792,7 @@ void fromArrToDisplay(void) {
         footer_y = My_screen_height - small_h - 4;
 
         if (g_dict_mode == DICT_MODE_SELECT) {
-            sprintf(footer_ascii, "OK:Define  0:Read");
+            sprintf(footer_ascii, "OK:Def 1/3/7/9:Trim 0:Exit");
         } else {
             sprintf(footer_ascii, "%d/%d", pageCounter, total_pages);
         }
