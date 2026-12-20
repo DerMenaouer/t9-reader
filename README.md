@@ -1,6 +1,6 @@
 # t9-reader
 
-A lightweight, offline UTF-8 plain-text (.txt) book reader with an integrated StarDict lookup engine, built in native C for MediaTek MRE Devices including Series 30+ feature phones (tested on the **Nokia 210** and **Nokia 6300 (Clone)** Series 30+, MRE SDK V3.0.00).
+A lightweight, offline UTF-8 plain-text (.txt) book reader with an integrated StarDict (Dictionary) lookup engine, built in native C for MediaTek MRE Devices including Series 30+ feature phones (tested on the **Nokia 210** and **Nokia 6300 (Clone)** Series 30+, MRE SDK V3.0.00).
 
 ## Download
 - **Download [`t9-reader.vxp`](https://github.com/DerMenaouer/t9-reader/raw/refs/heads/main/t9-reader.vxp)** — Before running it on a Series 30+ phone, get your SIM card's IMSI number (from SIM Card Info Android App) then sign the .vxp with it in [vxpatch](https://vxpatch.luxferre.top/), then copy the patched file directly to your microSD card (`E:\Apps\t9-reader.vxp`) and launch from your phone's file manager or Apps menu.
