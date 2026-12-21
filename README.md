@@ -31,8 +31,8 @@ A lightweight, offline UTF-8 plain-text (.txt) book reader with an integrated St
   <tr>
     <td align="center"><sub>Dictionary Popup Mode</sub><br><a href="images/6.jpg"><img src="images/6.jpg" width="150" alt="6"></a></td>
     <td align="center"><sub>Large Font</sub><br><a href="images/7.jpg"><img src="images/7.jpg" width="150" alt="7"></a></td>
-    <td align="center"><sub>Dark Reading Mode</sub><br><a href="images/8.jpg"><img src="images/8.jpg" width="150" alt="8"></a></td>
-    <td align="center"><sub>Light Reading Mode</sub><br><a href="images/9.jpg"><img src="images/9.jpg" width="150" alt="9"></a></td>
+    <td align="center"><sub>Light Reading Mode</sub><br><a href="images/8.jpg"><img src="images/8.jpg" width="150" alt="8"></a></td>
+    <td align="center"><sub>Dark Reading Mode</sub><br><a href="images/9.jpg"><img src="images/9.jpg" width="150" alt="9"></a></td>
   </tr>
 </table>
 
