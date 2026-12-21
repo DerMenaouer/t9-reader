@@ -476,6 +476,179 @@ static int utf8_char_bytes(unsigned char c) {
     return 1;
 }
 
+static int layout_single_page(const char *chunk, int chunk_len, int start_idx,
+                              int max_w, int max_lines, int store_lines) {
+    VMWCHAR ucs2_buf[MAX_LINE_CHARS + 4];
+    char line_utf8[256];
+    int idx = start_idx;
+    int lines = 0;
+
+    while (lines < max_lines && idx < chunk_len) {
+        int line_start = idx;
+        int cur = idx;
+        int last_space_idx = -1;
+        int last_fit_idx = -1;
+        int hit_newline = 0;
+        int line_end;
+        int next_idx;
+        int out_j;
+        int k;
+
+        while (cur < chunk_len) {
+            unsigned char ch = (unsigned char)chunk[cur];
+            int clen;
+
+            if (ch == '\r') {
+                cur++;
+                continue;
+            }
+            if (ch == '\n') {
+                hit_newline = 1;
+                break;
+            }
+
+            clen = utf8_char_bytes(ch);
+            if (cur + clen > chunk_len || ((cur + clen) - line_start) >= (int)sizeof(line_utf8) - 2) {
+                break;
+            }
+
+            out_j = 0;
+            for (k = line_start; k < cur + clen; k++) {
+                if (chunk[k] != '\r') {
+                    line_utf8[out_j++] = chunk[k];
+                }
+            }
+            line_utf8[out_j] = '\0';
+
+            utf8_to_ucs2_buf(line_utf8, ucs2_buf, sizeof(ucs2_buf));
+            if (vm_graphic_get_string_width(ucs2_buf) > max_w) {
+                break;
+            }
+
+            last_fit_idx = cur + clen;
+            if (ch == ' ' || ch == '\t') {
+                last_space_idx = cur + clen;
+            }
+
+            cur += clen;
+        }
+
+        line_end = cur;
+        next_idx = cur;
+
+        if (hit_newline) {
+            line_end = cur;
+            next_idx = cur + 1;
+        } else if (cur >= chunk_len) {
+            line_end = chunk_len;
+            next_idx = chunk_len;
+        } else if (last_space_idx > line_start) {
+            line_end = last_space_idx;
+            next_idx = last_space_idx;
+            while (line_end > line_start && (chunk[line_end - 1] == ' ' || chunk[line_end - 1] == '\t')) {
+                line_end--;
+            }
+            while (next_idx < chunk_len && (chunk[next_idx] == ' ' || chunk[next_idx] == '\t')) {
+                next_idx++;
+            }
+        } else if (last_fit_idx > line_start) {
+            line_end = last_fit_idx;
+            next_idx = last_fit_idx;
+        } else {
+            line_end = line_start + utf8_char_bytes((unsigned char)chunk[line_start]);
+            next_idx = line_end;
+        }
+
+        if (store_lines) {
+            out_j = 0;
+            for (k = line_start; k < line_end && out_j < (int)sizeof(line_utf8) - 2; k++) {
+                if (chunk[k] != '\r' && chunk[k] != '\n') {
+                    line_utf8[out_j++] = chunk[k];
+                }
+            }
+            line_utf8[out_j] = '\0';
+
+            if (out_j > 0) {
+                utf8_to_ucs2_buf(line_utf8, ucs2_buf, sizeof(ucs2_buf));
+                vm_wstrncpy(oneDisplay[lines], ucs2_buf, MAX_LINE_CHARS - 1);
+                oneDisplay[lines][MAX_LINE_CHARS - 1] = 0;
+            } else {
+                oneDisplay[lines][0] = 0;
+            }
+        }
+
+        lines++;
+        idx = next_idx;
+    }
+
+    if (store_lines) {
+        currentLineCount = lines;
+    }
+    return idx;
+}
+
+static void estimate_total_pages(VMWSTR path, int fallback_bytes) {
+    VMFILE f_est;
+    VMUINT nread = 0;
+    char sample[4096];
+    int slen = 0;
+    int max_w = My_screen_width - MARGIN_LEFT - MARGIN_RIGHT;
+    int max_lines = get_lines_per_page();
+    int pos = 0;
+    int full_pages = 0;
+    int sampled_bytes = 0;
+    int avg_bytes = fallback_bytes;
+
+    if (endFlPosition <= 0) {
+        lapu_kiekis = 1;
+        return;
+    }
+
+    apply_reader_font();
+    f_est = vm_file_open(path, MODE_READ, FALSE);
+    if (f_est >= 0) {
+        vm_file_seek(f_est, 0, BASE_BEGIN);
+        vm_file_read(f_est, sample, sizeof(sample) - 1, &nread);
+        slen = (int)nread;
+        sample[slen] = '\0';
+        vm_file_close(f_est);
+    }
+
+    while (pos < slen) {
+        int next_pos = layout_single_page(sample, slen, pos, max_w, max_lines, 0);
+        int consumed = next_pos - pos;
+        if (consumed <= 0) {
+            break;
+        }
+        /* Ignore partial trailing page at end of 4KB buffer unless whole file fits inside 4KB */
+        if (next_pos >= slen && endFlPosition > slen) {
+            break;
+        }
+        sampled_bytes += consumed;
+        full_pages++;
+        pos = next_pos;
+    }
+
+    if (full_pages > 0 && endFlPosition <= slen) {
+        simbl_kiek_pirm_lape = (sampled_bytes + full_pages - 1) / full_pages;
+        lapu_kiekis = full_pages;
+        return;
+    }
+
+    if (full_pages > 0 && sampled_bytes > 0) {
+        avg_bytes = sampled_bytes / full_pages;
+    }
+    if (avg_bytes < 1) {
+        avg_bytes = 1;
+    }
+
+    simbl_kiek_pirm_lape = avg_bytes;
+    lapu_kiekis = (endFlPosition + avg_bytes - 1) / avg_bytes;
+    if (lapu_kiekis < 1) {
+        lapu_kiekis = 1;
+    }
+}
+
 static int find_prev_page_offset(int current_pos, int step) {
     VMFILE f_back;
     VMUINT nread = 0;
@@ -508,6 +681,70 @@ static int find_prev_page_offset(int current_pos, int step) {
     }
 
     return raw_start;
+}
+
+static int find_last_page_offset(void) {
+    VMFILE f_end;
+    VMUINT nread = 0;
+    char tail[2048];
+    int step = get_page_step_bytes();
+    int base = endFlPosition - (step * 3);
+    int tail_len = 0;
+    int max_w = My_screen_width - MARGIN_LEFT - MARGIN_RIGHT;
+    int max_lines = get_lines_per_page();
+    int pos = 0;
+    int last_start = 0;
+
+    if (endFlPosition <= 0) {
+        return 0;
+    }
+    if (base < 0) {
+        base = 0;
+    }
+
+    f_end = vm_file_open(file_pathw, MODE_READ, FALSE);
+    if (f_end < 0) {
+        return (endFlPosition > step) ? (endFlPosition - step) : 0;
+    }
+
+    vm_file_seek(f_end, base, BASE_BEGIN);
+    vm_file_read(f_end, tail, sizeof(tail) - 1, &nread);
+    tail_len = (int)nread;
+    tail[tail_len] = '\0';
+    vm_file_close(f_end);
+
+    if (base > 0) {
+        int i;
+        for (i = 0; i < tail_len; i++) {
+            if (tail[i] == '\n') {
+                pos = i + 1;
+                break;
+            }
+        }
+        if (pos == 0) {
+            for (i = 0; i < tail_len; i++) {
+                if (tail[i] == ' ' || tail[i] == '\t') {
+                    pos = i + 1;
+                    break;
+                }
+            }
+        }
+    }
+
+    apply_reader_font();
+    while (pos < tail_len) {
+        int next_pos = layout_single_page(tail, tail_len, pos, max_w, max_lines, 0);
+        if (next_pos <= pos) {
+            break;
+        }
+        last_start = base + pos;
+        if (base + next_pos >= endFlPosition) {
+            break;
+        }
+        pos = next_pos;
+    }
+
+    return last_start;
 }
 
 /* ============================================================================
@@ -1385,11 +1622,22 @@ void handle_keyevt(VMINT event, VMINT keycode) {
     }
 
     if (keycode == VM_KEY_STAR) {
+        int next_pg = pageCounter;
         g_font_mode = !g_font_mode;
         apply_reader_font();
         lapu_kiekis = 0;
         simbl_kiek_pirm_lape = 0;
-        navigate_to_page(pageStartPos, pageCounter, 0, 1);
+        estimate_total_pages(file_pathw, 380);
+        if (pageStartPos <= 0) {
+            next_pg = 1;
+        } else if (endFlPosition > 0 && lapu_kiekis > 0) {
+            next_pg = ((pageStartPos * lapu_kiekis) / endFlPosition) + 1;
+            if (next_pg > lapu_kiekis) {
+                next_pg = lapu_kiekis;
+            }
+        }
+        pageHistoryCount = 0;
+        navigate_to_page(pageStartPos, next_pg, 0, 1);
         return;
     }
 
@@ -1433,10 +1681,11 @@ void handle_keyevt(VMINT event, VMINT keycode) {
     }
 
     if (keycode == VM_KEY_NUM9) {
-        int step = get_page_step_bytes();
-        if (endFlPosition > step) {
-            navigate_to_page(endFlPosition - step,
-                             (lapu_kiekis > 0) ? lapu_kiekis : pageCounter, 1, 1);
+        if (endFlPosition > 0) {
+            int last_off = find_last_page_offset();
+            pageHistoryCount = 0;
+            navigate_to_page(last_off,
+                             (lapu_kiekis > 0) ? lapu_kiekis : pageCounter, 0, 1);
         }
         return;
     }
@@ -1447,12 +1696,13 @@ void handle_keyevt(VMINT event, VMINT keycode) {
             int target = pageStartPos + (step * 5);
             int next_pg = pageCounter + 5;
             if (target >= endFlPosition - step) {
-                target = endFlPosition - step;
+                target = find_last_page_offset();
                 if (lapu_kiekis > 0) {
                     next_pg = lapu_kiekis;
                 }
             }
-            navigate_to_page(target, next_pg, 1, 1);
+            pageHistoryCount = 0;
+            navigate_to_page(target, next_pg, 0, 1);
         }
         return;
     }
@@ -1463,7 +1713,8 @@ void handle_keyevt(VMINT event, VMINT keycode) {
             int target = pageStartPos - jump_bytes;
             int jump_pages = (lapu_kiekis > 10) ? (lapu_kiekis / 10) : 1;
             int next_pg = (target <= 0) ? 1 : (pageCounter - jump_pages);
-            navigate_to_page((target < 0) ? 0 : target, next_pg, 1, 1);
+            pageHistoryCount = 0;
+            navigate_to_page((target < 0) ? 0 : target, next_pg, 0, 1);
         }
         return;
     }
@@ -1476,12 +1727,13 @@ void handle_keyevt(VMINT event, VMINT keycode) {
             int jump_pages = (lapu_kiekis > 10) ? (lapu_kiekis / 10) : 1;
             int next_pg = pageCounter + jump_pages;
             if (target >= endFlPosition - step) {
-                target = endFlPosition - step;
+                target = find_last_page_offset();
                 if (lapu_kiekis > 0) {
                     next_pg = lapu_kiekis;
                 }
             }
-            navigate_to_page(target, next_pg, 1, 1);
+            pageHistoryCount = 0;
+            navigate_to_page(target, next_pg, 0, 1);
         }
         return;
     }
@@ -1527,8 +1779,6 @@ VMINT mre_read_file_display(VMWSTR path) {
 
     VMINT max_w = My_screen_width - MARGIN_LEFT - MARGIN_RIGHT;
     VMINT max_lines = get_lines_per_page();
-    VMWCHAR ucs2_buf[MAX_LINE_CHARS + 4];
-    char line_utf8[256];
 
     apply_reader_font();
     memset(oneDisplay, 0, sizeof(oneDisplay));
@@ -1546,115 +1796,16 @@ VMINT mre_read_file_display(VMWSTR path) {
     chunk[chunk_len] = '\0';
     vm_file_close(f_read);
 
-    while (currentLineCount < max_lines && idx < chunk_len) {
-        int line_start = idx;
-        int cur = idx;
-        int last_space_idx = -1;
-        int last_fit_idx = -1;
-        int hit_newline = 0;
-        int line_end;
-        int next_idx;
-        int out_j;
-        int k;
-
-        while (cur < chunk_len) {
-            unsigned char ch = (unsigned char)chunk[cur];
-            int clen;
-
-            if (ch == '\r') {
-                cur++;
-                continue;
-            }
-            if (ch == '\n') {
-                hit_newline = 1;
-                break;
-            }
-
-            clen = utf8_char_bytes(ch);
-            if (cur + clen > chunk_len || ((cur + clen) - line_start) >= (int)sizeof(line_utf8) - 2) {
-                break;
-            }
-
-            out_j = 0;
-            for (k = line_start; k < cur + clen; k++) {
-                if (chunk[k] != '\r') {
-                    line_utf8[out_j++] = chunk[k];
-                }
-            }
-            line_utf8[out_j] = '\0';
-
-            utf8_to_ucs2_buf(line_utf8, ucs2_buf, sizeof(ucs2_buf));
-            if (vm_graphic_get_string_width(ucs2_buf) > max_w) {
-                break;
-            }
-
-            last_fit_idx = cur + clen;
-            if (ch == ' ' || ch == '\t') {
-                last_space_idx = cur + clen;
-            }
-
-            cur += clen;
-        }
-
-        line_end = cur;
-        next_idx = cur;
-
-        if (hit_newline) {
-            line_end = cur;
-            next_idx = cur + 1;
-        } else if (cur >= chunk_len) {
-            line_end = chunk_len;
-            next_idx = chunk_len;
-        } else if (last_space_idx > line_start) {
-            line_end = last_space_idx;
-            next_idx = last_space_idx;
-            while (line_end > line_start && (chunk[line_end - 1] == ' ' || chunk[line_end - 1] == '\t')) {
-                line_end--;
-            }
-            while (next_idx < chunk_len && (chunk[next_idx] == ' ' || chunk[next_idx] == '\t')) {
-                next_idx++;
-            }
-        } else if (last_fit_idx > line_start) {
-            line_end = last_fit_idx;
-            next_idx = last_fit_idx;
-        } else {
-            line_end = line_start + utf8_char_bytes((unsigned char)chunk[line_start]);
-            next_idx = line_end;
-        }
-
-        out_j = 0;
-        for (k = line_start; k < line_end && out_j < (int)sizeof(line_utf8) - 2; k++) {
-            if (chunk[k] != '\r' && chunk[k] != '\n') {
-                line_utf8[out_j++] = chunk[k];
-            }
-        }
-        line_utf8[out_j] = '\0';
-
-        if (out_j > 0) {
-            utf8_to_ucs2_buf(line_utf8, ucs2_buf, sizeof(ucs2_buf));
-            vm_wstrncpy(oneDisplay[currentLineCount], ucs2_buf, MAX_LINE_CHARS - 1);
-            oneDisplay[currentLineCount][MAX_LINE_CHARS - 1] = 0;
-        } else {
-            oneDisplay[currentLineCount][0] = 0;
-        }
-
-        currentLineCount++;
-        idx = next_idx;
-    }
+    idx = layout_single_page(chunk, chunk_len, 0, max_w, max_lines, 1);
 
     dynamicPosition = pageStartPos + idx;
     if (endFlPosition > 0 && dynamicPosition > endFlPosition) {
         dynamicPosition = endFlPosition;
     }
 
-    {
+    if (lapu_kiekis == 0 || simbl_kiek_pirm_lape == 0) {
         int bytes_on_page = dynamicPosition - pageStartPos;
-        if (bytes_on_page > 0 && simbl_kiek_pirm_lape == 0) {
-            simbl_kiek_pirm_lape = bytes_on_page;
-        }
-        if (lapu_kiekis == 0 && bytes_on_page > 0 && endFlPosition > 0) {
-            lapu_kiekis = (endFlPosition + bytes_on_page - 1) / bytes_on_page;
-        }
+        estimate_total_pages(path, (bytes_on_page > 0) ? bytes_on_page : 380);
     }
 
     build_screen_words();
