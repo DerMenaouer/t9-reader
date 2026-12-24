@@ -594,17 +594,41 @@ static void estimate_total_pages(VMWSTR path, int fallback_bytes) {
     int slen = 0;
     int max_w = My_screen_width - MARGIN_LEFT - MARGIN_RIGHT;
     int max_lines = get_lines_per_page();
-    int pos = 0;
-    int full_pages = 0;
-    int sampled_bytes = 0;
+    int chars_per_line;
+    int pos = 0, lines = 0, full_pages = 0, page_start = 0, sampled_bytes = 0;
     int avg_bytes = fallback_bytes;
 
     if (endFlPosition <= 0) {
         lapu_kiekis = 1;
+        simbl_kiek_pirm_lape = (g_font_mode == 1) ? 240 : 420;
         return;
     }
 
+    /* Whole book fits on this single page */
+    if (pageStartPos == 0 && dynamicPosition >= endFlPosition) {
+        simbl_kiek_pirm_lape = endFlPosition;
+        lapu_kiekis = 1;
+        return;
+    }
+
+    /* 1. Measure a fixed reference string so chars/line never drifts between pages */
     apply_reader_font();
+    {
+        VMWCHAR ref_w[40];
+        int ref_px;
+        vm_ascii_to_ucs2(ref_w, sizeof(ref_w), "abcdefghijklmnopqrstuvwxyz ");
+        ref_px = vm_graphic_get_string_width(ref_w);
+        if (ref_px > 0) {
+            chars_per_line = (max_w * 27) / ref_px;
+        } else {
+            chars_per_line = (g_font_mode == 1) ? 22 : 34;
+        }
+        if (chars_per_line < 8) {
+            chars_per_line = 8;
+        }
+    }
+
+    /* 2. Read 4KB sample once */
     f_est = vm_file_open(path, MODE_READ, FALSE);
     if (f_est >= 0) {
         vm_file_seek(f_est, 0, BASE_BEGIN);
@@ -614,32 +638,60 @@ static void estimate_total_pages(VMWSTR path, int fallback_bytes) {
         vm_file_close(f_est);
     }
 
+    /* 3. Fast pure-C word-wrap scan (respects newlines & blank lines, zero syscalls) */
     while (pos < slen) {
-        int next_pos = layout_single_page(sample, slen, pos, max_w, max_lines, 0);
-        int consumed = next_pos - pos;
-        if (consumed <= 0) {
-            break;
+        int col = 0;
+        int last_space = -1;
+        while (pos < slen) {
+            unsigned char ch = (unsigned char)sample[pos];
+            int clen = utf8_char_bytes(ch);
+            if (ch == '\r') {
+                pos++;
+                continue;
+            }
+            if (ch == '\n') {
+                pos++;
+                break;
+            }
+            if (ch == ' ' || ch == '\t') {
+                last_space = pos + clen;
+            }
+            col++;
+            pos += clen;
+            if (col >= chars_per_line) {
+                if (last_space > 0 && (pos - last_space) < 40) {
+                    pos = last_space;
+                    while (pos < slen && (sample[pos] == ' ' || sample[pos] == '\t')) {
+                        pos++;
+                    }
+                }
+                break;
+            }
         }
-        /* Ignore partial trailing page at end of 4KB buffer unless whole file fits inside 4KB */
-        if (next_pos >= slen && endFlPosition > slen) {
-            break;
+        lines++;
+        if (lines >= max_lines) {
+            sampled_bytes += (pos - page_start);
+            full_pages++;
+            page_start = pos;
+            lines = 0;
         }
-        sampled_bytes += consumed;
-        full_pages++;
-        pos = next_pos;
     }
 
-    if (full_pages > 0 && endFlPosition <= slen) {
-        simbl_kiek_pirm_lape = (sampled_bytes + full_pages - 1) / full_pages;
-        lapu_kiekis = full_pages;
+    /* Short book that fits completely inside 4KB */
+    if (endFlPosition <= slen) {
+        if (lines > 0) {
+            full_pages++;
+        }
+        lapu_kiekis = (full_pages > 0) ? full_pages : 1;
+        simbl_kiek_pirm_lape = (endFlPosition + lapu_kiekis - 1) / lapu_kiekis;
         return;
     }
 
     if (full_pages > 0 && sampled_bytes > 0) {
         avg_bytes = sampled_bytes / full_pages;
     }
-    if (avg_bytes < 1) {
-        avg_bytes = 1;
+    if (avg_bytes < 80) {
+        avg_bytes = (g_font_mode == 1) ? 240 : 420;
     }
 
     simbl_kiek_pirm_lape = avg_bytes;
@@ -1627,7 +1679,10 @@ void handle_keyevt(VMINT event, VMINT keycode) {
         apply_reader_font();
         lapu_kiekis = 0;
         simbl_kiek_pirm_lape = 0;
-        estimate_total_pages(file_pathw, 380);
+        pageHistoryCount = 0;
+
+        mre_read_file_display(file_pathw);
+
         if (pageStartPos <= 0) {
             next_pg = 1;
         } else if (endFlPosition > 0 && lapu_kiekis > 0) {
@@ -1636,8 +1691,9 @@ void handle_keyevt(VMINT event, VMINT keycode) {
                 next_pg = lapu_kiekis;
             }
         }
-        pageHistoryCount = 0;
-        navigate_to_page(pageStartPos, next_pg, 0, 1);
+        pageCounter = next_pg;
+        fromArrToDisplay();
+        save_bookmark();
         return;
     }
 
